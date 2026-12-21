@@ -1,0 +1,217 @@
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.IO;
+
+namespace DeskScape;
+
+public sealed class WallpaperHostWindow : Window
+{
+    private readonly WallpaperItem _item;
+    private readonly Dictionary<string, JsonNode?> _values;
+    private WebView2? _web;
+    private MediaElement? _media;
+    private readonly System.Drawing.Rectangle _screenBounds;
+    public string ScreenId { get; }
+    public WallpaperItem Item => _item;
+    public System.Drawing.Rectangle ScreenBounds => _screenBounds;
+    public IntPtr InputHandle { get; private set; }
+
+    public WallpaperHostWindow(WallpaperItem item, string screenId, System.Drawing.Rectangle screenBounds, Dictionary<string, JsonNode?>? values)
+    {
+        _item = item;
+        ScreenId = screenId;
+        _screenBounds = screenBounds;
+        _values = values ?? new(StringComparer.OrdinalIgnoreCase);
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Topmost = false;
+        Background = System.Windows.Media.Brushes.Black;
+        Left = screenBounds.X;
+        Top = screenBounds.Y;
+        Width = screenBounds.Width;
+        Height = screenBounds.Height;
+        Content = new Grid { Background = System.Windows.Media.Brushes.Black };
+        SourceInitialized += (_, _) => AttachToDesktop();
+    }
+
+    public async Task StartAsync()
+    {
+        if (_item.Kind == WallpaperKind.Image && !Path.GetExtension(_item.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            var image = new System.Windows.Controls.Image { Stretch = Stretch.UniformToFill };
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.UriSource = new Uri(_item.Path);
+            bitmap.EndInit();
+            image.Source = bitmap;
+            Content = image;
+            return;
+        }
+
+        var extension = Path.GetExtension(_item.Path);
+        if (_item.Kind == WallpaperKind.Video && extension.Equals(".webm", StringComparison.OrdinalIgnoreCase))
+        {
+            await StartWebViewAsync(CreateVideoPage(_item.Path));
+            return;
+        }
+        if (_item.Kind == WallpaperKind.Video)
+        {
+            var media = new MediaElement
+            {
+                Source = new Uri(_item.Path),
+                LoadedBehavior = MediaState.Manual,
+                UnloadedBehavior = MediaState.Manual,
+                Stretch = Stretch.UniformToFill,
+                IsMuted = true,
+                ScrubbingEnabled = false,
+                Volume = 0
+            };
+            media.MediaOpened += (_, _) => media.Play();
+            media.MediaEnded += (_, _) => { media.Position = TimeSpan.Zero; media.Play(); };
+            _media = media;
+            Content = media;
+            return;
+        }
+
+        await StartWebViewAsync(_item.Path);
+    }
+
+    private async Task StartWebViewAsync(string page)
+    {
+        var web = new WebView2();
+        _web = web;
+        Content = web;
+        web.NavigationCompleted += async (_, _) =>
+        {
+            InputHandle = FindInputHandle();
+            await PushAllPropertiesAsync();
+        };
+        var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskScape", "BrowserData");
+        Directory.CreateDirectory(userData);
+        var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+        var environment = await CoreWebView2Environment.CreateAsync(null, userData, options);
+        await web.EnsureCoreWebView2Async(environment);
+        web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+        web.CoreWebView2.Settings.IsStatusBarEnabled = false;
+        web.CoreWebView2.Settings.IsZoomControlEnabled = false;
+        web.Source = Uri.TryCreate(page, UriKind.Absolute, out var uri) ? uri : new Uri(page);
+    }
+
+    private static string CreateVideoPage(string videoPath)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskScape", "MediaPages");
+        Directory.CreateDirectory(folder);
+        var page = Path.Combine(folder, "video-wallpaper.html");
+        var source = System.Net.WebUtility.HtmlEncode(new Uri(videoPath).AbsoluteUri);
+        File.WriteAllText(page, $"<!doctype html><html><head><meta charset='utf-8'><style>*{{margin:0;width:100%;height:100%;overflow:hidden;background:#000}}video{{object-fit:cover}}</style></head><body><video src='{source}' autoplay loop muted playsinline></video></body></html>");
+        return page;
+    }
+
+    private async Task PushAllPropertiesAsync()
+    {
+        foreach (var pair in _values) await SetPropertyAsync(pair.Key, pair.Value);
+    }
+
+    private IntPtr FindInputHandle()
+    {
+        var host = new WindowInteropHelper(this).Handle;
+        var chrome0 = FindWindowEx(host, IntPtr.Zero, "Chrome_WidgetWin_0", null);
+        if (chrome0 == IntPtr.Zero) return host;
+        var chrome1 = FindWindowEx(chrome0, IntPtr.Zero, "Chrome_WidgetWin_1", null);
+        return chrome1 != IntPtr.Zero ? chrome1 : chrome0;
+    }
+
+    public async Task SetPropertyAsync(string key, JsonNode? value)
+    {
+        if (_web?.CoreWebView2 is null) return;
+        var jsKey = JsonSerializer.Serialize(key);
+        var jsValue = value?.ToJsonString() ?? "null";
+        await _web.ExecuteScriptAsync($"if(typeof window.livelyPropertyListener==='function') window.livelyPropertyListener({jsKey},{jsValue});");
+    }
+
+    public Task StopAsync()
+    {
+        _media?.Stop();
+        if (_web is not null)
+        {
+            _web.Dispose();
+            _web = null;
+        }
+        return Task.CompletedTask;
+    }
+
+    private void AttachToDesktop()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        var progman = FindWindow("Progman", null);
+        if (progman == IntPtr.Zero) throw new InvalidOperationException("Desktop window (Progman) was not found.");
+        SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 0, 1000, out _);
+        // Progman spans the complete virtual desktop. A child position is relative to
+        // Progman's client origin, so passing the negative virtual-screen origin here
+        // would shift the wallpaper left a second time on a monitor to the left.
+        SetParent(handle, progman);
+        var style = GetWindowLong(handle, GWL_STYLE);
+        SetWindowLong(handle, GWL_STYLE, (style | WS_CHILD | WS_VISIBLE) & ~WS_POPUP);
+        var exStyle = GetWindowLong(handle, GWL_EXSTYLE);
+        SetWindowLong(handle, GWL_EXSTYLE, exStyle & ~(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT));
+
+        var origin = new POINT();
+        ClientToScreen(progman, ref origin);
+        var x = _screenBounds.Left - origin.X;
+        var y = _screenBounds.Top - origin.Y;
+        // HWND_BOTTOM keeps desktop icons and their hit targets above the wallpaper.
+        SetWindowPos(handle, HWND_BOTTOM, x, y, _screenBounds.Width, _screenBounds.Height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+        HwndSource.FromHwnd(handle)?.AddHook(WindowProc);
+    }
+
+    private static IntPtr WindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        // Preserve click delivery to the WebView while leaving focus with the desktop.
+        if (message == WM_MOUSEACTIVATE)
+        {
+            handled = true;
+            return new IntPtr(MA_NOACTIVATE);
+        }
+        return IntPtr.Zero;
+    }
+
+    private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_CHILD = 0x40000000;
+    private const int WS_VISIBLE = 0x10000000;
+    private const int WS_POPUP = unchecked((int)0x80000000);
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WM_MOUSEACTIVATE = 0x0021;
+    private const int MA_NOACTIVATE = 3;
+    private static readonly IntPtr HWND_BOTTOM = new(1);
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X; public int Y; }
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extraData);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? windowName);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string className, string? windowName);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)] private static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] private static extern int SetWindowLong(IntPtr window, int index, int value);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool ClientToScreen(IntPtr window, ref POINT point);
+    [DllImport("user32.dll", SetLastError = true)] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+}

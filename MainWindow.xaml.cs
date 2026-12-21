@@ -1,0 +1,293 @@
+using Microsoft.Win32;
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.IO;
+using WpfCheckBox = System.Windows.Controls.CheckBox;
+using WpfComboBox = System.Windows.Controls.ComboBox;
+using WpfTextBox = System.Windows.Controls.TextBox;
+using WpfButton = System.Windows.Controls.Button;
+using WpfRadioButton = System.Windows.Controls.RadioButton;
+using WpfMessageBox = System.Windows.MessageBox;
+using FilePicker = Microsoft.Win32.OpenFileDialog;
+using Forms = System.Windows.Forms;
+
+namespace DeskScape;
+
+public partial class MainWindow : Window
+{
+    private readonly App _app;
+    private readonly SavedState _state;
+    private readonly List<WallpaperItem> _items;
+    private readonly List<DisplayAssignment> _displays;
+    private WallpaperItem? _selected;
+    private DisplayAssignment? _selectedDisplay;
+    private bool _loading;
+    public bool AllowClose { get; set; }
+
+    public MainWindow(App app)
+    {
+        InitializeComponent();
+        _app = app;
+        _state = StateStore.Load();
+        _items = WallpaperCatalog.LoadLibrary(_state.LibraryPath);
+        _displays = Forms.Screen.AllScreens
+            .OrderByDescending(x => x.Primary)
+            .Select(x => new DisplayAssignment
+            {
+                Id = x.DeviceName,
+                Name = x.DeviceName.Replace("\\\\.\\", ""),
+                Bounds = x.Bounds,
+                BoundsText = $"{x.Bounds.Width} × {x.Bounds.Height}  ·  ({x.Bounds.X}, {x.Bounds.Y})",
+                IsPrimary = x.Primary,
+                WallpaperPath = _state.MonitorWallpapers.GetValueOrDefault(x.DeviceName) ?? _state.ActivePath
+            }).ToList();
+        _selectedDisplay = _displays.FirstOrDefault(x => x.IsPrimary) ?? _displays.FirstOrDefault();
+        WallpapersList.ItemsSource = _items;
+        LibraryCount.Text = $"{_items.Count} مورد";
+        _loading = true;
+        LayoutCombo.SelectedIndex = _state.LayoutMode.ToLowerInvariant() switch { "span" => 1, "per" => 2, _ => 0 };
+        _loading = false;
+        BuildDisplayCards();
+        var saved = _items.FirstOrDefault(x => string.Equals(x.Path, _state.ActivePath, StringComparison.OrdinalIgnoreCase));
+        if (saved is not null) WallpapersList.SelectedItem = saved;
+        Closing += OnWindowClosing;
+    }
+
+    public Dictionary<string, JsonNode?> GetValues(WallpaperItem item)
+    {
+        var values = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in item.Properties)
+            if (pair.Value is JsonObject property && property.TryGetPropertyValue("value", out var value))
+                values[pair.Key] = value?.DeepClone();
+        if (_state.Values.TryGetValue(item.Id, out var saved))
+            foreach (var pair in saved) values[pair.Key] = pair.Value?.DeepClone();
+        return values;
+    }
+
+    public Dictionary<string, JsonNode?> GetOverrides(WallpaperItem item)
+        => _state.Values.TryGetValue(item.Id, out var saved)
+            ? saved.ToDictionary(x => x.Key, x => x.Value?.DeepClone(), StringComparer.OrdinalIgnoreCase)
+            : new(StringComparer.OrdinalIgnoreCase);
+
+    public async Task RestoreWallpaperAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_state.ActivePath))
+            _state.ActivePath = _state.MonitorWallpapers.Values.FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(_state.ActivePath) || !File.Exists(_state.ActivePath)) return;
+        var item = _items.FirstOrDefault(x => string.Equals(x.Path, _state.ActivePath, StringComparison.OrdinalIgnoreCase))
+            ?? WallpaperCatalog.FromFile(_state.ActivePath);
+        if (item is null) return;
+        if (!_items.Any(x => string.Equals(x.Path, item.Path, StringComparison.OrdinalIgnoreCase))) _items.Add(item);
+        WallpapersList.Items.Refresh();
+        WallpapersList.SelectedItem = item;
+        foreach (var display in _displays)
+            display.WallpaperPath = _state.MonitorWallpapers.GetValueOrDefault(display.Id) ?? _state.ActivePath;
+        BuildDisplayCards();
+        await _app.ApplyLayoutAsync(_state, _displays);
+    }
+
+    private void WallpapersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _selected = WallpapersList.SelectedItem as WallpaperItem;
+        SettingsPanel.Children.Clear();
+        if (_selected is null) return;
+        SelectedTitle.Text = _selected.Title;
+        SelectedPath.Text = _selected.Kind == WallpaperKind.Html ? "والپیپر وب · " + _selected.Path : _selected.Path;
+        var values = GetValues(_selected);
+        foreach (var pair in _selected.Properties)
+        {
+            if (pair.Value is not JsonObject prop) continue;
+            var type = prop["type"]?.GetValue<string>() ?? "";
+            var title = prop["text"]?.GetValue<string>() ?? pair.Key;
+            var value = values.TryGetValue(pair.Key, out var current) ? current : prop["value"];
+            switch (type)
+            {
+                case "label":
+                    SettingsPanel.Children.Add(new TextBlock { Text = prop["value"]?.ToString() ?? title, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 13, 2, 3), Foreground = Brush("#9CBDF3") });
+                    break;
+                case "checkbox":
+                    var check = new WpfCheckBox { Content = title, IsChecked = ReadBool(value), Margin = new Thickness(3, 7, 3, 7), Foreground = Foreground };
+                    check.Checked += (_, _) => Commit(pair.Key, JsonValue.Create(true));
+                    check.Unchecked += (_, _) => Commit(pair.Key, JsonValue.Create(false));
+                    SettingsPanel.Children.Add(check);
+                    break;
+                case "slider":
+                    AddSettingLabel(title);
+                    var min = ReadDouble(prop["min"], 0);
+                    var max = ReadDouble(prop["max"], 100);
+                    var slider = new Slider { Minimum = min, Maximum = max, Value = Math.Clamp(ReadDouble(value, min), min, max), TickFrequency = ReadDouble(prop["step"], 1), Margin = new Thickness(2, 0, 2, 0) };
+                    var number = new TextBlock { Text = slider.Value.ToString(CultureInfo.InvariantCulture), Foreground = Brush("#A8B4C4"), FontSize = 11 };
+                    slider.ValueChanged += (_, _) => { number.Text = slider.Value.ToString(CultureInfo.InvariantCulture); Commit(pair.Key, JsonValue.Create(slider.Value)); };
+                    SettingsPanel.Children.Add(slider);
+                    SettingsPanel.Children.Add(number);
+                    break;
+                case "dropdown":
+                    AddSettingLabel(title);
+                    var combo = new WpfComboBox { Margin = new Thickness(2, 1, 2, 6), Padding = new Thickness(6) };
+                    if (prop["items"] is JsonArray entries) foreach (var entry in entries) combo.Items.Add(entry?.ToString() ?? "");
+                    combo.SelectedIndex = Math.Clamp((int)ReadDouble(value, 0), 0, Math.Max(0, combo.Items.Count - 1));
+                    combo.SelectionChanged += (_, _) => { if (combo.SelectedIndex >= 0) Commit(pair.Key, JsonValue.Create(combo.SelectedIndex)); };
+                    SettingsPanel.Children.Add(combo);
+                    break;
+                case "folderDropdown":
+                    AddSettingLabel(title);
+                    var files = GetFolderItems(_selected, prop);
+                    var fileCombo = new WpfComboBox { Margin = new Thickness(2, 1, 2, 6), Padding = new Thickness(6), ItemsSource = files };
+                    fileCombo.SelectedItem = files.FirstOrDefault(x => string.Equals(x, value?.ToString(), StringComparison.OrdinalIgnoreCase)) ?? files.FirstOrDefault();
+                    fileCombo.SelectionChanged += (_, _) => { if (fileCombo.SelectedItem is string file) Commit(pair.Key, JsonValue.Create(file)); };
+                    SettingsPanel.Children.Add(fileCombo);
+                    break;
+                case "textbox":
+                    AddSettingLabel(title);
+                    var text = new WpfTextBox { Text = value?.ToString() ?? "", Margin = new Thickness(2, 1, 2, 6), Padding = new Thickness(7) };
+                    text.TextChanged += (_, _) => Commit(pair.Key, JsonValue.Create(text.Text));
+                    SettingsPanel.Children.Add(text);
+                    break;
+                case "color":
+                    AddSettingLabel(title);
+                    var colorRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(2, 1, 2, 6) };
+                    var colorText = new WpfTextBox { Text = value?.ToString() ?? "#FFFFFF", Padding = new Thickness(7), MinWidth = 135 };
+                    colorText.TextChanged += (_, _) => Commit(pair.Key, JsonValue.Create(colorText.Text));
+                    var colorButton = new WpfButton { Content = "رنگ", Padding = new Thickness(10, 6, 10, 6), Background = Brush("#465368") };
+                    colorButton.Click += (_, _) =>
+                    {
+                        using var picker = new System.Windows.Forms.ColorDialog();
+                        try { picker.Color = System.Drawing.ColorTranslator.FromHtml(colorText.Text); } catch { }
+                        if (picker.ShowDialog() == System.Windows.Forms.DialogResult.OK) colorText.Text = $"#{picker.Color.R:X2}{picker.Color.G:X2}{picker.Color.B:X2}";
+                    };
+                    colorRow.Children.Add(colorText); colorRow.Children.Add(colorButton); SettingsPanel.Children.Add(colorRow);
+                    break;
+                case "button":
+                    var button = new WpfButton { Content = title, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Background = Brush("#465368") };
+                    button.Click += (_, _) => Commit(pair.Key, JsonValue.Create(value?.ToString() ?? "true"));
+                    SettingsPanel.Children.Add(button);
+                    if (prop["help"] is JsonValue help) SettingsPanel.Children.Add(new TextBlock { Text = help.ToString(), Foreground = Brush("#9AA6B8"), TextWrapping = TextWrapping.Wrap, FontSize = 11 });
+                    break;
+            }
+        }
+    }
+
+    private void BuildDisplayCards()
+    {
+        DisplayPanel.Children.Clear();
+        var isPer = _state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase);
+        ApplyToDisplayButton.Visibility = isPer ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var display in _displays)
+        {
+            var card = new Border { Background = Brush("#222A35"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10), Margin = new Thickness(0, 3, 0, 5) };
+            var stack = new StackPanel();
+            var head = new DockPanel();
+            var primary = new TextBlock { Text = display.IsPrimary ? "اصلی" : "", Foreground = Brush("#79A9FF"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(primary, Dock.Right); head.Children.Add(primary);
+            var choose = new WpfRadioButton { Content = display.Name, GroupName = "TargetDisplay", IsChecked = ReferenceEquals(display, _selectedDisplay), FontWeight = FontWeights.SemiBold, Foreground = Foreground, Tag = display };
+            choose.Checked += (_, _) => _selectedDisplay = display;
+            head.Children.Add(choose);
+            stack.Children.Add(head);
+            stack.Children.Add(new TextBlock { Text = display.BoundsText, Foreground = Brush("#97A3B4"), FontSize = 10, Margin = new Thickness(23, 2, 0, 0) });
+            if (isPer)
+            {
+                var assignment = new WpfComboBox { Margin = new Thickness(20, 7, 0, 0), Padding = new Thickness(5), ItemsSource = _items, DisplayMemberPath = nameof(WallpaperItem.Title), Tag = display };
+                assignment.SelectedItem = _items.FirstOrDefault(x => x.Path.Equals(display.WallpaperPath, StringComparison.OrdinalIgnoreCase));
+                assignment.SelectionChanged += (_, _) =>
+                {
+                    if (assignment.SelectedItem is WallpaperItem item)
+                    {
+                        display.WallpaperPath = item.Path;
+                        _state.MonitorWallpapers[display.Id] = item.Path;
+                        StateStore.Save(_state);
+                    }
+                };
+                stack.Children.Add(assignment);
+            }
+            else
+            {
+                var caption = _state.LayoutMode.Equals("span", StringComparison.OrdinalIgnoreCase) ? "بخشی از والپیپر امتدادی" : "نمونهٔ تکرارشونده";
+                stack.Children.Add(new TextBlock { Text = caption, Foreground = Brush("#97A3B4"), FontSize = 10, Margin = new Thickness(23, 5, 0, 0) });
+            }
+            card.Child = stack;
+            DisplayPanel.Children.Add(card);
+        }
+    }
+
+    private void AddSettingLabel(string text) => SettingsPanel.Children.Add(new TextBlock { Text = text, Margin = new Thickness(2, 8, 2, 2), Foreground = Brush("#D9E0EB"), FontSize = 12 });
+    private static System.Windows.Media.Brush Brush(string color) => (System.Windows.Media.Brush)new BrushConverter().ConvertFromString(color)!;
+    private static double ReadDouble(JsonNode? value, double fallback) => double.TryParse(value?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var n) ? n : fallback;
+    private static bool ReadBool(JsonNode? value) => bool.TryParse(value?.ToString(), out var b) && b;
+
+    private static List<string> GetFolderItems(WallpaperItem item, JsonObject prop)
+    {
+        var directory = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(item.Path)!, prop["folder"]?.ToString() ?? ""));
+        if (!Directory.Exists(directory)) return [];
+        var filters = (prop["filter"]?.ToString() ?? "*.*").Split('|', StringSplitOptions.RemoveEmptyEntries);
+        return Directory.EnumerateFiles(directory).Where(file => filters.Length == 0 || filters.Any(filter => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(filter, Path.GetFileName(file), true)))
+            .Select(Path.GetFileName).Where(x => x is not null).Cast<string>().OrderBy(x => x).ToList();
+    }
+
+    private void Commit(string key, JsonNode? value)
+    {
+        if (_selected is null) return;
+        if (!_state.Values.TryGetValue(_selected.Id, out var saved)) _state.Values[_selected.Id] = saved = new(StringComparer.OrdinalIgnoreCase);
+        saved[key] = value?.DeepClone();
+        StateStore.Save(_state);
+        _ = _app.SetPropertyAsync(key, value, _selected);
+    }
+
+    private void LayoutCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || LayoutCombo.SelectedItem is not ComboBoxItem selected) return;
+        _state.LayoutMode = selected.Tag?.ToString() ?? "duplicate";
+        StateStore.Save(_state);
+        BuildDisplayCards();
+    }
+
+    private async void Apply_Click(object sender, RoutedEventArgs e)
+    {
+        if (LayoutCombo.SelectedItem is ComboBoxItem layout) _state.LayoutMode = layout.Tag?.ToString() ?? "duplicate";
+        if (_selected is not null && !_state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase)) _state.ActivePath = _selected.Path;
+        StateStore.Save(_state);
+        try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
+        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "خطا در اجرای چیدمان", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private async void ApplyToDisplay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is null || _selectedDisplay is null) return;
+        _state.MonitorWallpapers[_selectedDisplay.Id] = _selected.Path;
+        _selectedDisplay.WallpaperPath = _selected.Path;
+        if (string.IsNullOrWhiteSpace(_state.ActivePath)) _state.ActivePath = _selected.Path;
+        StateStore.Save(_state);
+        try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
+        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "خطا در اجرای چیدمان", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private async void AddMedia_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new FilePicker { Title = "انتخاب عکس یا ویدیو", Filter = "عکس و ویدیو|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.mp4;*.webm;*.wmv;*.avi;*.mov;*.m4v|همهٔ فایل‌ها|*.*" };
+        if (dialog.ShowDialog(this) != true) return;
+        var item = WallpaperCatalog.FromFile(dialog.FileName);
+        if (item is null) return;
+        _items.Add(item);
+        WallpapersList.Items.Refresh();
+        WallpapersList.SelectedItem = item;
+        if (_state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase) && _selectedDisplay is not null)
+        {
+            _state.MonitorWallpapers[_selectedDisplay.Id] = item.Path;
+            _selectedDisplay.WallpaperPath = item.Path;
+        }
+        else _state.ActivePath = item.Path;
+        StateStore.Save(_state);
+        try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
+        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "خطا در اجرای چیدمان", MessageBoxButton.OK, MessageBoxImage.Error); }
+    }
+
+    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (AllowClose) return;
+        e.Cancel = true;
+        Hide();
+    }
+}
