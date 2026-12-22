@@ -156,22 +156,42 @@ public sealed class WallpaperHostWindow : Window
         var handle = new WindowInteropHelper(this).Handle;
         var progman = FindWindow("Progman", null);
         if (progman == IntPtr.Zero) throw new InvalidOperationException("Desktop window (Progman) was not found.");
-        SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 0, 1000, out _);
-        // Progman spans the complete virtual desktop. A child position is relative to
-        // Progman's client origin, so passing the negative virtual-screen origin here
-        // would shift the wallpaper left a second time on a monitor to the left.
-        SetParent(handle, progman);
+        SendMessageTimeout(progman, 0x052C, new IntPtr(0xD), new IntPtr(1), 0, 1000, out _);
+
+        var shellView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+        var progmanStyle = GetWindowLong(progman, GWL_EXSTYLE);
+        var raisedDesktop = (progmanStyle & WS_EX_NOREDIRECTIONBITMAP) != 0;
+        var parent = progman;
+        if (!raisedDesktop)
+        {
+            var worker = IntPtr.Zero;
+            EnumWindows((top, _) =>
+            {
+                if (FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+                    worker = FindWindowEx(IntPtr.Zero, top, "WorkerW", null);
+                return true;
+            }, IntPtr.Zero);
+            if (worker != IntPtr.Zero) parent = worker;
+        }
+
+        // On current Windows builds, the raised desktop uses a layered ShellView and
+        // a WorkerW child. The wallpaper must be a layered Progman child inserted just
+        // behind ShellView; placing it at HWND_BOTTOM leaves it hidden under WorkerW.
+        SetParent(handle, parent);
         var style = GetWindowLong(handle, GWL_STYLE);
         SetWindowLong(handle, GWL_STYLE, (style | WS_CHILD | WS_VISIBLE) & ~WS_POPUP);
         var exStyle = GetWindowLong(handle, GWL_EXSTYLE);
-        SetWindowLong(handle, GWL_EXSTYLE, exStyle & ~(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT));
+        exStyle &= ~(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
+        if (raisedDesktop) exStyle |= WS_EX_LAYERED;
+        SetWindowLong(handle, GWL_EXSTYLE, exStyle);
+        if (raisedDesktop) SetLayeredWindowAttributes(handle, 0, 255, LWA_ALPHA);
 
         var origin = new POINT();
-        ClientToScreen(progman, ref origin);
+        ClientToScreen(parent, ref origin);
         var x = _screenBounds.Left - origin.X;
         var y = _screenBounds.Top - origin.Y;
-        // HWND_BOTTOM keeps desktop icons and their hit targets above the wallpaper.
-        SetWindowPos(handle, HWND_BOTTOM, x, y, _screenBounds.Width, _screenBounds.Height,
+        var insertAfter = raisedDesktop && shellView != IntPtr.Zero ? shellView : HWND_BOTTOM;
+        SetWindowPos(handle, insertAfter, x, y, _screenBounds.Width, _screenBounds.Height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
         HwndSource.FromHwnd(handle)?.AddHook(WindowProc);
     }
@@ -194,12 +214,15 @@ public sealed class WallpaperHostWindow : Window
     private const int WS_POPUP = unchecked((int)0x80000000);
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WS_EX_LAYERED = 0x00080000;
+    private const int WS_EX_NOREDIRECTIONBITMAP = 0x00200000;
     private const int WM_MOUSEACTIVATE = 0x0021;
     private const int MA_NOACTIVATE = 3;
     private static readonly IntPtr HWND_BOTTOM = new(1);
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
     private const uint SWP_FRAMECHANGED = 0x0020;
+    private const uint LWA_ALPHA = 0x00000002;
 
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X; public int Y; }
 
@@ -210,6 +233,7 @@ public sealed class WallpaperHostWindow : Window
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)] private static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] private static extern int SetWindowLong(IntPtr window, int index, int value);
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr window, uint colorKey, byte alpha, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool ClientToScreen(IntPtr window, ref POINT point);
     [DllImport("user32.dll", SetLastError = true)] private static extern int GetSystemMetrics(int index);
