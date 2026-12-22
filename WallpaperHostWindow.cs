@@ -19,12 +19,14 @@ public sealed class WallpaperHostWindow : Window
     private readonly Dictionary<string, JsonNode?> _values;
     private WebView2? _web;
     private MediaElement? _media;
+    private bool _paused;
     private readonly System.Drawing.Rectangle _screenBounds;
     public string ScreenId { get; }
     public WallpaperItem Item => _item;
     public System.Drawing.Rectangle ScreenBounds => _screenBounds;
     public IntPtr InputHandle { get; private set; }
     public bool UsesSystemInformation => _item.UseSystemInformation;
+    public bool IsPaused => _paused;
 
     public WallpaperHostWindow(WallpaperItem item, string screenId, System.Drawing.Rectangle screenBounds, Dictionary<string, JsonNode?>? values)
     {
@@ -48,7 +50,8 @@ public sealed class WallpaperHostWindow : Window
 
     public async Task StartAsync()
     {
-        if (_item.Kind == WallpaperKind.Image && !Path.GetExtension(_item.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
+        var extension = Path.GetExtension(_item.Path);
+        if (_item.Kind == WallpaperKind.Image && !extension.Equals(".gif", StringComparison.OrdinalIgnoreCase))
         {
             var image = new System.Windows.Controls.Image { Stretch = Stretch.UniformToFill };
             var bitmap = new BitmapImage();
@@ -61,7 +64,11 @@ public sealed class WallpaperHostWindow : Window
             return;
         }
 
-        var extension = Path.GetExtension(_item.Path);
+        if (_item.Kind == WallpaperKind.Image && extension.Equals(".gif", StringComparison.OrdinalIgnoreCase))
+        {
+            await StartWebViewAsync(CreateImagePage(_item.Path));
+            return;
+        }
         if (_item.Kind == WallpaperKind.Video && extension.Equals(".webm", StringComparison.OrdinalIgnoreCase))
         {
             await StartWebViewAsync(CreateVideoPage(_item.Path));
@@ -69,6 +76,7 @@ public sealed class WallpaperHostWindow : Window
         }
         if (_item.Kind == WallpaperKind.Video)
         {
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var media = new MediaElement
             {
                 Source = new Uri(_item.Path),
@@ -79,10 +87,23 @@ public sealed class WallpaperHostWindow : Window
                 ScrubbingEnabled = false,
                 Volume = 0
             };
-            media.MediaOpened += (_, _) => media.Play();
+            media.MediaOpened += (_, _) =>
+            {
+                media.Play();
+                ready.TrySetResult();
+            };
+            media.MediaFailed += (_, e) =>
+            {
+                var error = e.ErrorException ?? new InvalidOperationException("The media decoder rejected the selected video.");
+                DiagnosticLog.Error($"Could not play video wallpaper '{_item.Path}'.", error);
+                ready.TrySetException(new InvalidOperationException($"Windows could not decode '{Path.GetFileName(_item.Path)}'.", error));
+            };
             media.MediaEnded += (_, _) => { media.Position = TimeSpan.Zero; media.Play(); };
             _media = media;
             Content = media;
+            var completed = await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+            if (completed != ready.Task) throw new TimeoutException($"Video did not open within 20 seconds: {_item.Path}");
+            await ready.Task;
             return;
         }
 
@@ -93,21 +114,50 @@ public sealed class WallpaperHostWindow : Window
     {
         var web = new WebView2();
         _web = web;
+        var navigation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Content = web;
-        web.NavigationCompleted += async (_, _) =>
+        web.NavigationCompleted += async (_, args) =>
         {
-            InputHandle = FindInputHandle();
-            await PushAllPropertiesAsync();
+            try
+            {
+                if (!args.IsSuccess)
+                    throw new InvalidOperationException($"WebView navigation failed ({args.WebErrorStatus}) for '{page}'.");
+                InputHandle = FindInputHandle();
+                if (InputHandle == IntPtr.Zero) DiagnosticLog.Error($"WebView input window was not found for '{_item.Title}'.");
+                await PushAllPropertiesAsync();
+                navigation.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Error($"Could not initialize wallpaper page '{page}'.", ex);
+                navigation.TrySetException(ex);
+            }
         };
-        var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskScape", "BrowserData");
-        Directory.CreateDirectory(userData);
-        var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
-        var environment = await CoreWebView2Environment.CreateAsync(null, userData, options);
-        await web.EnsureCoreWebView2Async(environment);
-        web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-        web.CoreWebView2.Settings.IsStatusBarEnabled = false;
-        web.CoreWebView2.Settings.IsZoomControlEnabled = false;
-        web.Source = Uri.TryCreate(page, UriKind.Absolute, out var uri) ? uri : new Uri(page);
+        try
+        {
+            var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskScape", "BrowserData");
+            Directory.CreateDirectory(userData);
+            var options = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+            var environment = await CoreWebView2Environment.CreateAsync(null, userData, options);
+            await web.EnsureCoreWebView2Async(environment);
+            web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            web.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            web.CoreWebView2.Settings.IsZoomControlEnabled = false;
+            web.CoreWebView2.ProcessFailed += (_, args) =>
+            {
+                InputHandle = IntPtr.Zero;
+                DiagnosticLog.Error($"WebView process for '{_item.Title}' failed ({args.ProcessFailedKind}).");
+            };
+            web.Source = Uri.TryCreate(page, UriKind.Absolute, out var uri) ? uri : new Uri(page);
+            var completed = await Task.WhenAny(navigation.Task, Task.Delay(TimeSpan.FromSeconds(30)));
+            if (completed != navigation.Task) throw new TimeoutException($"Wallpaper page did not finish loading within 30 seconds: {page}");
+            await navigation.Task;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error($"Could not start wallpaper '{_item.Title}'.", ex);
+            throw;
+        }
     }
 
     private static string CreateVideoPage(string videoPath)
@@ -117,6 +167,16 @@ public sealed class WallpaperHostWindow : Window
         var page = Path.Combine(folder, "video-wallpaper.html");
         var source = System.Net.WebUtility.HtmlEncode(new Uri(videoPath).AbsoluteUri);
         File.WriteAllText(page, $"<!doctype html><html><head><meta charset='utf-8'><style>*{{margin:0;width:100%;height:100%;overflow:hidden;background:#000}}video{{object-fit:cover}}</style></head><body><video src='{source}' autoplay loop muted playsinline></video></body></html>");
+        return page;
+    }
+
+    private static string CreateImagePage(string imagePath)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskScape", "MediaPages");
+        Directory.CreateDirectory(folder);
+        var page = Path.Combine(folder, "image-wallpaper.html");
+        var source = System.Net.WebUtility.HtmlEncode(new Uri(imagePath).AbsoluteUri);
+        File.WriteAllText(page, $"<!doctype html><html><head><meta charset='utf-8'><style>*{{margin:0;width:100%;height:100%;overflow:hidden;background:#000}}img{{object-fit:cover}}</style></head><body><img src='{source}'></body></html>");
         return page;
     }
 
@@ -151,6 +211,27 @@ public sealed class WallpaperHostWindow : Window
         if (_web?.CoreWebView2 is null) return;
         var argument = JsonSerializer.Serialize(info);
         await _web.ExecuteScriptAsync($"if(typeof window.livelySystemInformation==='function') window.livelySystemInformation({argument});");
+    }
+
+    public async Task SetPausedAsync(bool paused)
+    {
+        if (_paused == paused) return;
+        _paused = paused;
+        if (_media is not null)
+        {
+            if (paused) _media.Pause();
+            else _media.Play();
+        }
+        if (_web is null) return;
+
+        _web.Visibility = paused ? Visibility.Hidden : Visibility.Visible;
+        if (_web.CoreWebView2 is null) return;
+        try
+        {
+            if (paused) await _web.CoreWebView2.TrySuspendAsync();
+            else _web.CoreWebView2.Resume();
+        }
+        catch (Exception ex) { DiagnosticLog.Error($"Could not {(paused ? "pause" : "resume")} wallpaper '{_item.Title}'.", ex); }
     }
 
     public async Task SetPropertyAsync(string key, JsonNode? value)

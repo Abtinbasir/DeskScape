@@ -11,18 +11,21 @@ public sealed class SystemTelemetryService : IDisposable
     private readonly PerformanceCounter? _cpu;
     private readonly PerformanceCounter? _availableRam;
     private readonly List<PerformanceCounter> _gpuCounters = [];
+    private readonly HashSet<string> _reportedFailures = new(StringComparer.Ordinal);
     private DateTime _lastGpuRefresh = DateTime.MinValue;
 
     public SystemTelemetryService()
     {
-        try { _cpu = new PerformanceCounter("Processor", "% Processor Time", "_Total", true); } catch { }
-        try { _availableRam = new PerformanceCounter("Memory", "Available MBytes", true); } catch { }
+        try { _cpu = new PerformanceCounter("Processor", "% Processor Time", "_Total", true); }
+        catch (Exception ex) { ReportOnce("cpu-init", "CPU performance counter is unavailable.", ex); }
+        try { _availableRam = new PerformanceCounter("Memory", "Available MBytes", true); }
+        catch (Exception ex) { ReportOnce("ram-init", "Available RAM performance counter is unavailable.", ex); }
     }
 
     public SystemInformationSnapshot Sample()
     {
-        var cpu = ReadCounter(_cpu);
-        var availableRam = ReadCounter(_availableRam);
+        var cpu = ReadCounter(_cpu, "cpu", "CPU performance counter could not be read.");
+        var availableRam = ReadCounter(_availableRam, "ram", "Available RAM performance counter could not be read.");
         var totalRam = 0L;
         try
         {
@@ -33,7 +36,7 @@ public sealed class SystemTelemetryService : IDisposable
 
         RefreshGpuCountersIfNeeded();
         var gpu = 0f;
-        foreach (var counter in _gpuCounters) gpu += ReadCounter(counter);
+        foreach (var counter in _gpuCounters) gpu += ReadCounter(counter, "gpu", "GPU performance counter could not be read.");
         return new SystemInformationSnapshot(Math.Clamp(cpu, 0, 100), Math.Clamp(gpu, 0, 100), Math.Max(availableRam, 0), totalRam);
     }
 
@@ -52,17 +55,24 @@ public sealed class SystemTelemetryService : IDisposable
                     _gpuCounters.Add(counter);
             }
         }
-        catch
+        catch (Exception ex)
         {
             foreach (var counter in _gpuCounters) counter.Dispose();
             _gpuCounters.Clear();
+            ReportOnce("gpu-enumerate", "GPU Engine counters could not be enumerated.", ex);
         }
     }
 
-    private static float ReadCounter(PerformanceCounter? counter)
+    private float ReadCounter(PerformanceCounter? counter, string key, string message)
     {
-        try { return counter?.NextValue() ?? 0; }
-        catch { return 0; }
+        if (counter is null) return 0;
+        try { return counter.NextValue(); }
+        catch (Exception ex) { ReportOnce(key, message, ex); return 0; }
+    }
+
+    private void ReportOnce(string key, string message, Exception ex)
+    {
+        if (_reportedFailures.Add(key)) DiagnosticLog.Error(message, ex);
     }
 
     public void Dispose()

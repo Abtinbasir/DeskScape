@@ -19,6 +19,14 @@ public sealed class WallpaperItem
 
 public static class WallpaperCatalog
 {
+    private static readonly System.Text.Json.JsonDocumentOptions LivelyJsonOptions = new()
+    {
+        AllowTrailingCommas = true,
+        CommentHandling = System.Text.Json.JsonCommentHandling.Skip
+    };
+
+    private static JsonNode? ParseLivelyJson(string text) => JsonNode.Parse(text, documentOptions: LivelyJsonOptions);
+
     private static readonly HashSet<string> Images = new(StringComparer.OrdinalIgnoreCase)
         { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" };
     private static readonly HashSet<string> Videos = new(StringComparer.OrdinalIgnoreCase)
@@ -43,14 +51,14 @@ public static class WallpaperCatalog
         {
             try
             {
-                var info = JsonNode.Parse(File.ReadAllText(infoPath));
+                var info = ParseLivelyJson(File.ReadAllText(infoPath));
                 title = info?["Title"]?.GetValue<string>() ?? title;
                 var thumbnail = info?["Thumbnail"]?.GetValue<string>();
                 if (!string.IsNullOrWhiteSpace(thumbnail)) thumbnailPath = System.IO.Path.Combine(folder, thumbnail);
                 var arguments = info?["Arguments"]?.ToString() ?? "";
                 useSystemInformation = arguments.Contains("--system-information", StringComparison.OrdinalIgnoreCase);
             }
-            catch { }
+            catch (Exception ex) { DiagnosticLog.Error($"Could not read wallpaper metadata '{infoPath}'.", ex); }
         }
         if (thumbnailPath is null || !File.Exists(thumbnailPath))
         {
@@ -61,8 +69,8 @@ public static class WallpaperCatalog
         JsonObject properties = new();
         if (kind == WallpaperKind.Html && File.Exists(propsPath))
         {
-            try { properties = JsonNode.Parse(File.ReadAllText(propsPath)) as JsonObject ?? new JsonObject(); }
-            catch { }
+            try { properties = ParseLivelyJson(File.ReadAllText(propsPath)) as JsonObject ?? new JsonObject(); }
+            catch (Exception ex) { DiagnosticLog.Error($"Could not read wallpaper properties '{propsPath}'.", ex); }
         }
         return new WallpaperItem { Path = System.IO.Path.GetFullPath(path), Title = title, Kind = kind.Value,
             PropertiesPath = kind == WallpaperKind.Html && File.Exists(propsPath) ? propsPath : null,
@@ -73,11 +81,18 @@ public static class WallpaperCatalog
     {
         if (!Directory.Exists(root)) return [];
         var result = new List<WallpaperItem>();
-        foreach (var metadata in Directory.EnumerateFiles(root, "LivelyInfo.json", SearchOption.AllDirectories))
+        IEnumerable<string> metadataFiles;
+        try { metadataFiles = Directory.EnumerateFiles(root, "LivelyInfo.json", SearchOption.AllDirectories).ToList(); }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error($"Could not enumerate wallpaper library '{root}'.", ex);
+            return result;
+        }
+        foreach (var metadata in metadataFiles)
         {
             try
             {
-                var info = JsonNode.Parse(File.ReadAllText(metadata));
+                var info = ParseLivelyJson(File.ReadAllText(metadata));
                 var folder = System.IO.Path.GetDirectoryName(metadata)!;
                 var fileName = info?["FileName"]?.GetValue<string>();
                 var path = !string.IsNullOrWhiteSpace(fileName)
@@ -87,7 +102,7 @@ public static class WallpaperCatalog
                 var item = path.Length > 0 ? FromFile(path) : null;
                 if (item is not null) result.Add(item);
             }
-            catch { }
+            catch (Exception ex) { DiagnosticLog.Error($"Could not load wallpaper metadata '{metadata}'.", ex); }
         }
         return result.OrderBy(x => x.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
@@ -121,14 +136,33 @@ public static class StateStore
 
     public static SavedState Load()
     {
-        try { if (File.Exists(FilePath)) return System.Text.Json.JsonSerializer.Deserialize<SavedState>(File.ReadAllText(FilePath)) ?? new(); }
-        catch { }
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var state = System.Text.Json.JsonSerializer.Deserialize<SavedState>(File.ReadAllText(FilePath)) ?? new();
+                state.LibraryPath = string.IsNullOrWhiteSpace(state.LibraryPath) ? new SavedState().LibraryPath : state.LibraryPath;
+                state.LayoutMode = state.LayoutMode?.ToLowerInvariant() is "span" or "per" ? state.LayoutMode : "duplicate";
+                state.MonitorWallpapers = state.MonitorWallpapers is null
+                    ? new(StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string>(state.MonitorWallpapers, StringComparer.OrdinalIgnoreCase);
+                state.Values = state.Values is null
+                    ? new(StringComparer.OrdinalIgnoreCase)
+                    : state.Values.ToDictionary(x => x.Key,
+                        x => new Dictionary<string, JsonNode?>(x.Value ?? new(), StringComparer.OrdinalIgnoreCase),
+                        StringComparer.OrdinalIgnoreCase);
+                return state;
+            }
+        }
+        catch (Exception ex) { DiagnosticLog.Error($"Could not load saved state '{FilePath}'. Using defaults.", ex); }
         return new();
     }
 
     public static void Save(SavedState state)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, System.Text.Json.JsonSerializer.Serialize(state, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        var temporary = FilePath + ".tmp";
+        File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(state, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temporary, FilePath, true);
     }
 }

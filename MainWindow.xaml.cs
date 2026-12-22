@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private readonly List<DisplayAssignment> _displays;
     private WallpaperItem? _selected;
     private DisplayAssignment? _selectedDisplay;
+    private string _appliedLayoutMode;
     private bool _loading;
     public bool AllowClose { get; set; }
 
@@ -33,18 +34,10 @@ public partial class MainWindow : Window
         InitializeComponent();
         _app = app;
         _state = StateStore.Load();
+        _appliedLayoutMode = _state.LayoutMode;
         _items = WallpaperCatalog.LoadLibrary(_state.LibraryPath);
-        _displays = Forms.Screen.AllScreens
-            .OrderByDescending(x => x.Primary)
-            .Select(x => new DisplayAssignment
-            {
-                Id = x.DeviceName,
-                Name = x.DeviceName.Replace("\\\\.\\", ""),
-                Bounds = x.Bounds,
-                BoundsText = $"{x.Bounds.Width} × {x.Bounds.Height}  ·  ({x.Bounds.X}, {x.Bounds.Y})",
-                IsPrimary = x.Primary,
-                WallpaperPath = _state.MonitorWallpapers.GetValueOrDefault(x.DeviceName) ?? _state.ActivePath
-            }).ToList();
+        _displays = [];
+        RefreshDisplays();
         _selectedDisplay = _displays.FirstOrDefault(x => x.IsPrimary) ?? _displays.FirstOrDefault();
         WallpapersList.ItemsSource = _items;
         LibraryCount.Text = $"{_items.Count} items";
@@ -55,6 +48,45 @@ public partial class MainWindow : Window
         var saved = _items.FirstOrDefault(x => string.Equals(x.Path, _state.ActivePath, StringComparison.OrdinalIgnoreCase));
         if (saved is not null) WallpapersList.SelectedItem = saved;
         Closing += OnWindowClosing;
+    }
+
+    public IReadOnlyList<DisplayAssignment> Displays => _displays;
+    public SavedState GetAppliedState() => new()
+    {
+        LibraryPath = _state.LibraryPath,
+        ActivePath = _state.ActivePath,
+        LayoutMode = _appliedLayoutMode,
+        MonitorWallpapers = _state.MonitorWallpapers,
+        Values = _state.Values
+    };
+
+    public bool RefreshDisplays()
+    {
+        var screens = Forms.Screen.AllScreens.OrderByDescending(x => x.Primary).ToList();
+        var changed = screens.Count != _displays.Count || screens.Any(screen =>
+        {
+            var existing = _displays.FirstOrDefault(x => x.Id.Equals(screen.DeviceName, StringComparison.OrdinalIgnoreCase));
+            return existing is null || existing.Bounds != screen.Bounds || existing.IsPrimary != screen.Primary;
+        });
+        if (!changed) return false;
+
+        var selectedId = _selectedDisplay?.Id;
+        _displays.Clear();
+        _displays.AddRange(screens.Select(x => new DisplayAssignment
+        {
+            Id = x.DeviceName,
+            Name = x.DeviceName.Replace("\\\\.\\", ""),
+            Bounds = x.Bounds,
+            BoundsText = $"{x.Bounds.Width} × {x.Bounds.Height}  ·  ({x.Bounds.X}, {x.Bounds.Y})",
+            IsPrimary = x.Primary,
+            WallpaperPath = _state.MonitorWallpapers.GetValueOrDefault(x.DeviceName) ?? _state.ActivePath
+        }));
+        _selectedDisplay = _displays.FirstOrDefault(x => x.Id.Equals(selectedId, StringComparison.OrdinalIgnoreCase))
+            ?? _displays.FirstOrDefault(x => x.IsPrimary)
+            ?? _displays.FirstOrDefault();
+        BuildDisplayCards();
+        DiagnosticLog.Info($"Display topology changed: {_displays.Count} display(s) detected.");
+        return true;
     }
 
     public Dictionary<string, JsonNode?> GetValues(WallpaperItem item)
@@ -163,7 +195,7 @@ public partial class MainWindow : Window
                     break;
                 case "button":
                     var button = new WpfButton { Content = title, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Background = Brush("#465368") };
-                    button.Click += (_, _) => Commit(pair.Key, JsonValue.Create(value?.ToString() ?? "true"));
+                    button.Click += (_, _) => Commit(pair.Key, JsonValue.Create(true));
                     SettingsPanel.Children.Add(button);
                     if (prop["help"] is JsonValue help) SettingsPanel.Children.Add(new TextBlock { Text = help.ToString(), Foreground = Brush("#9AA6B8"), TextWrapping = TextWrapping.Wrap, FontSize = 11 });
                     break;
@@ -198,7 +230,7 @@ public partial class MainWindow : Window
                     {
                         display.WallpaperPath = item.Path;
                         _state.MonitorWallpapers[display.Id] = item.Path;
-                        StateStore.Save(_state);
+                        TrySaveState();
                     }
                 };
                 stack.Children.Add(assignment);
@@ -220,11 +252,19 @@ public partial class MainWindow : Window
 
     private static List<string> GetFolderItems(WallpaperItem item, JsonObject prop)
     {
-        var directory = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(item.Path)!, prop["folder"]?.ToString() ?? ""));
-        if (!Directory.Exists(directory)) return [];
-        var filters = (prop["filter"]?.ToString() ?? "*.*").Split('|', StringSplitOptions.RemoveEmptyEntries);
-        return Directory.EnumerateFiles(directory).Where(file => filters.Length == 0 || filters.Any(filter => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(filter, Path.GetFileName(file), true)))
-            .Select(Path.GetFileName).Where(x => x is not null).Cast<string>().OrderBy(x => x).ToList();
+        try
+        {
+            var directory = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(item.Path)!, prop["folder"]?.ToString() ?? ""));
+            if (!Directory.Exists(directory)) return [];
+            var filters = (prop["filter"]?.ToString() ?? "*.*").Split('|', StringSplitOptions.RemoveEmptyEntries);
+            return Directory.EnumerateFiles(directory).Where(file => filters.Length == 0 || filters.Any(filter => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(filter, Path.GetFileName(file), true)))
+                .Select(Path.GetFileName).Where(x => x is not null).Cast<string>().OrderBy(x => x).ToList();
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error($"Could not load folder setting options for '{item.Title}'.", ex);
+            return [];
+        }
     }
 
     private void Commit(string key, JsonNode? value)
@@ -232,36 +272,90 @@ public partial class MainWindow : Window
         if (_selected is null) return;
         if (!_state.Values.TryGetValue(_selected.Id, out var saved)) _state.Values[_selected.Id] = saved = new(StringComparer.OrdinalIgnoreCase);
         saved[key] = value?.DeepClone();
-        StateStore.Save(_state);
-        _ = _app.SetPropertyAsync(key, value, _selected);
+        TrySaveState();
+        _ = PublishPropertyAsync(key, value, _selected);
+    }
+
+    private async Task PublishPropertyAsync(string key, JsonNode? value, WallpaperItem item)
+    {
+        try { await _app.SetPropertyAsync(key, value, item); }
+        catch (Exception ex) { DiagnosticLog.Error($"Could not send setting '{key}' to '{item.Title}'.", ex); }
     }
 
     private void LayoutCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || LayoutCombo.SelectedItem is not ComboBoxItem selected) return;
         _state.LayoutMode = selected.Tag?.ToString() ?? "duplicate";
-        StateStore.Save(_state);
         BuildDisplayCards();
+    }
+
+    private void TrySaveState()
+    {
+        var selectedMode = _state.LayoutMode;
+        try
+        {
+            _state.LayoutMode = _appliedLayoutMode;
+            StateStore.Save(_state);
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error("Could not save DeskScape settings.", ex);
+            WpfMessageBox.Show(this, $"Settings are active for this session but could not be saved.\n\n{ex.Message}\n\nLog: {DiagnosticLog.PathOnDisk}",
+                "Settings not saved", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { _state.LayoutMode = selectedMode; }
     }
 
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
+        var previousMode = _appliedLayoutMode;
+        var previousActivePath = _state.ActivePath;
         if (LayoutCombo.SelectedItem is ComboBoxItem layout) _state.LayoutMode = layout.Tag?.ToString() ?? "duplicate";
         if (_selected is not null && !_state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase)) _state.ActivePath = _selected.Path;
-        StateStore.Save(_state);
-        try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
-        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error); }
+        try
+        {
+            await _app.ApplyLayoutAsync(_state, _displays);
+            _appliedLayoutMode = _state.LayoutMode;
+            TrySaveState();
+            BuildDisplayCards();
+        }
+        catch (Exception ex)
+        {
+            _state.LayoutMode = previousMode;
+            _state.ActivePath = previousActivePath;
+            _loading = true;
+            LayoutCombo.SelectedIndex = previousMode.ToLowerInvariant() switch { "span" => 1, "per" => 2, _ => 0 };
+            _loading = false;
+            WpfMessageBox.Show(this, $"{ex.Message}\n\nLog: {DiagnosticLog.PathOnDisk}", "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void ApplyToDisplay_Click(object sender, RoutedEventArgs e)
     {
         if (_selected is null || _selectedDisplay is null) return;
-        _state.MonitorWallpapers[_selectedDisplay.Id] = _selected.Path;
-        _selectedDisplay.WallpaperPath = _selected.Path;
-        if (string.IsNullOrWhiteSpace(_state.ActivePath)) _state.ActivePath = _selected.Path;
-        StateStore.Save(_state);
-        try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
-        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error); }
+        var targetDisplay = _selectedDisplay;
+        var selectedItem = _selected;
+        var previousPath = _state.MonitorWallpapers.GetValueOrDefault(targetDisplay.Id);
+        var hadPrevious = _state.MonitorWallpapers.ContainsKey(targetDisplay.Id);
+        var previousActivePath = _state.ActivePath;
+        _state.MonitorWallpapers[targetDisplay.Id] = selectedItem.Path;
+        targetDisplay.WallpaperPath = selectedItem.Path;
+        if (string.IsNullOrWhiteSpace(_state.ActivePath)) _state.ActivePath = selectedItem.Path;
+        try
+        {
+            await _app.ApplyLayoutAsync(_state, _displays);
+            _appliedLayoutMode = _state.LayoutMode;
+            TrySaveState();
+            BuildDisplayCards();
+        }
+        catch (Exception ex)
+        {
+            if (hadPrevious) _state.MonitorWallpapers[targetDisplay.Id] = previousPath!;
+            else _state.MonitorWallpapers.Remove(targetDisplay.Id);
+            targetDisplay.WallpaperPath = previousPath ?? previousActivePath;
+            _state.ActivePath = previousActivePath;
+            WpfMessageBox.Show(this, $"{ex.Message}\n\nLog: {DiagnosticLog.PathOnDisk}", "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private async void AddMedia_Click(object sender, RoutedEventArgs e)
@@ -270,18 +364,37 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true) return;
         var item = WallpaperCatalog.FromFile(dialog.FileName);
         if (item is null) return;
+        var targetDisplay = _selectedDisplay;
+        var previousActivePath = _state.ActivePath;
+        var previousMonitorPath = targetDisplay is null ? null : _state.MonitorWallpapers.GetValueOrDefault(targetDisplay.Id);
+        var hadPreviousMonitorPath = targetDisplay is not null && _state.MonitorWallpapers.ContainsKey(targetDisplay.Id);
         _items.Add(item);
         WallpapersList.Items.Refresh();
         WallpapersList.SelectedItem = item;
-        if (_state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase) && _selectedDisplay is not null)
+        if (_state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase) && targetDisplay is not null)
         {
-            _state.MonitorWallpapers[_selectedDisplay.Id] = item.Path;
-            _selectedDisplay.WallpaperPath = item.Path;
+            _state.MonitorWallpapers[targetDisplay.Id] = item.Path;
+            targetDisplay.WallpaperPath = item.Path;
         }
         else _state.ActivePath = item.Path;
-        StateStore.Save(_state);
-        try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
-        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error); }
+        try
+        {
+            await _app.ApplyLayoutAsync(_state, _displays);
+            _appliedLayoutMode = _state.LayoutMode;
+            TrySaveState();
+            BuildDisplayCards();
+        }
+        catch (Exception ex)
+        {
+            _state.ActivePath = previousActivePath;
+            if (targetDisplay is not null)
+            {
+                if (hadPreviousMonitorPath) _state.MonitorWallpapers[targetDisplay.Id] = previousMonitorPath!;
+                else _state.MonitorWallpapers.Remove(targetDisplay.Id);
+                targetDisplay.WallpaperPath = previousMonitorPath ?? previousActivePath;
+            }
+            WpfMessageBox.Show(this, $"{ex.Message}\n\nLog: {DiagnosticLog.PathOnDisk}", "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -290,4 +403,5 @@ public partial class MainWindow : Window
         e.Cancel = true;
         Hide();
     }
+
 }
