@@ -12,6 +12,7 @@ public sealed class WallpaperItem
     public required WallpaperKind Kind { get; init; }
     public string? PropertiesPath { get; init; }
     public string? ThumbnailPath { get; init; }
+    public bool UseSystemInformation { get; init; }
     public JsonObject Properties { get; init; } = new();
     public string Id => Path;
 }
@@ -37,6 +38,7 @@ public static class WallpaperCatalog
         var propsPath = System.IO.Path.Combine(folder, "LivelyProperties.json");
         string title = System.IO.Path.GetFileNameWithoutExtension(path);
         string? thumbnailPath = null;
+        var useSystemInformation = false;
         if (File.Exists(infoPath))
         {
             try
@@ -45,6 +47,8 @@ public static class WallpaperCatalog
                 title = info?["Title"]?.GetValue<string>() ?? title;
                 var thumbnail = info?["Thumbnail"]?.GetValue<string>();
                 if (!string.IsNullOrWhiteSpace(thumbnail)) thumbnailPath = System.IO.Path.Combine(folder, thumbnail);
+                var arguments = info?["Arguments"]?.ToString() ?? "";
+                useSystemInformation = arguments.Contains("--system-information", StringComparison.OrdinalIgnoreCase);
             }
             catch { }
         }
@@ -62,7 +66,7 @@ public static class WallpaperCatalog
         }
         return new WallpaperItem { Path = System.IO.Path.GetFullPath(path), Title = title, Kind = kind.Value,
             PropertiesPath = kind == WallpaperKind.Html && File.Exists(propsPath) ? propsPath : null,
-            ThumbnailPath = thumbnailPath, Properties = properties };
+            ThumbnailPath = thumbnailPath, Properties = properties, UseSystemInformation = useSystemInformation };
     }
 
     public static List<WallpaperItem> LoadLibrary(string root)

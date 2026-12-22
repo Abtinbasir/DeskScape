@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace DeskScape;
@@ -13,8 +14,11 @@ public partial class App : System.Windows.Application
     private MainWindow? _window;
     private RawInputSinkWindow? _inputSink;
     private readonly List<WallpaperHostWindow> _hosts = [];
+    private readonly SystemTelemetryService _telemetry = new();
     private List<DisplayAssignment> _activeDisplays = [];
     private string _activeLayout = "duplicate";
+    private DispatcherTimer? _telemetryTimer;
+    private bool _telemetryBusy;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -27,6 +31,9 @@ public partial class App : System.Windows.Application
         _window = new MainWindow(this);
         _window.Show();
         CreateTray();
+        _telemetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _telemetryTimer.Tick += async (_, _) => await PublishSystemInformationAsync();
+        _telemetryTimer.Start();
         await _window.RestoreWallpaperAsync();
     }
 
@@ -112,6 +119,20 @@ public partial class App : System.Windows.Application
         if (message != 0) PostMessage(host.InputHandle, message, new IntPtr(buttonState), lParam);
     }
 
+    private async Task PublishSystemInformationAsync()
+    {
+        if (_telemetryBusy || !_hosts.Any(x => x.UsesSystemInformation) || !IsDesktopForeground()) return;
+        _telemetryBusy = true;
+        try
+        {
+            var info = _telemetry.Sample();
+            foreach (var host in _hosts.Where(x => x.UsesSystemInformation))
+                await host.SendSystemInformationAsync(info);
+        }
+        catch { }
+        finally { _telemetryBusy = false; }
+    }
+
     private static bool IsDesktopForeground()
     {
         var foreground = GetForegroundWindow();
@@ -138,6 +159,9 @@ public partial class App : System.Windows.Application
 
     public async void ExitApplication()
     {
+        _telemetryTimer?.Stop();
+        _telemetryTimer = null;
+        _telemetry.Dispose();
         await CloseHostsAsync();
         if (_inputSink is not null)
         {

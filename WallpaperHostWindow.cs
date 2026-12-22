@@ -3,6 +3,7 @@ using Microsoft.Web.WebView2.Wpf;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -23,6 +24,7 @@ public sealed class WallpaperHostWindow : Window
     public WallpaperItem Item => _item;
     public System.Drawing.Rectangle ScreenBounds => _screenBounds;
     public IntPtr InputHandle { get; private set; }
+    public bool UsesSystemInformation => _item.UseSystemInformation;
 
     public WallpaperHostWindow(WallpaperItem item, string screenId, System.Drawing.Rectangle screenBounds, Dictionary<string, JsonNode?>? values)
     {
@@ -126,10 +128,29 @@ public sealed class WallpaperHostWindow : Window
     private IntPtr FindInputHandle()
     {
         var host = new WindowInteropHelper(this).Handle;
-        var chrome0 = FindWindowEx(host, IntPtr.Zero, "Chrome_WidgetWin_0", null);
-        if (chrome0 == IntPtr.Zero) return host;
-        var chrome1 = FindWindowEx(chrome0, IntPtr.Zero, "Chrome_WidgetWin_1", null);
-        return chrome1 != IntPtr.Zero ? chrome1 : chrome0;
+        var exact = IntPtr.Zero;
+        var fallback = IntPtr.Zero;
+        EnumChildWindows(host, (child, _) =>
+        {
+            var className = new StringBuilder(128);
+            GetClassName(child, className, className.Capacity);
+            var name = className.ToString();
+            if (name == "Chrome_WidgetWin_1")
+            {
+                exact = child;
+                return false;
+            }
+            if (fallback == IntPtr.Zero && name is "Chrome_RenderWidgetHostHWND" or "Chrome_WidgetWin_0") fallback = child;
+            return true;
+        }, IntPtr.Zero);
+        return exact != IntPtr.Zero ? exact : fallback;
+    }
+
+    public async Task SendSystemInformationAsync(SystemInformationSnapshot info)
+    {
+        if (_web?.CoreWebView2 is null) return;
+        var argument = JsonSerializer.Serialize(info);
+        await _web.ExecuteScriptAsync($"if(typeof window.livelySystemInformation==='function') window.livelySystemInformation({argument});");
     }
 
     public async Task SetPropertyAsync(string key, JsonNode? value)
@@ -227,9 +248,12 @@ public sealed class WallpaperHostWindow : Window
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X; public int Y; }
 
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    private delegate bool EnumChildWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr extraData);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumChildWindows(IntPtr parent, EnumChildWindowsProc callback, IntPtr extraData);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? windowName);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string className, string? windowName);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder className, int maxCount);
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetParent(IntPtr child, IntPtr parent);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)] private static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)] private static extern int SetWindowLong(IntPtr window, int index, int value);
