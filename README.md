@@ -1,27 +1,20 @@
 # DeskScape
 
-A lightweight Windows app for Lively HTML wallpapers, images, and videos.
+![DeskScape logo](assets/DeskScape.png)
+
+A lightweight Windows wallpaper app for Lively HTML wallpapers, images, and videos. It supports interactive wallpaper settings and duplicate, span, or per-display layouts.
+
+## Download
+
+Get the latest self-contained Windows build from [Releases](https://github.com/Abtinbasir/DeskScape/releases). HTML wallpapers and GIFs require the Microsoft WebView2 Runtime.
 
 ## Run
 
-Launch `bin/Release/net9.0-windows/win-x64/publish/DeskScape.exe`. DeskScape reads the Lively wallpaper library from its default location.
-
-- Choose a wallpaper from the library and select **Apply layout**.
-- Choose to duplicate one wallpaper on every display, span it across displays, or assign a different wallpaper to each display.
-- Use **Add image or video** to add local media.
-- Closing the window keeps DeskScape in the system tray. Open settings again from the tray icon; choose **Exit** to stop playback.
-- Choose **Open log** in the tray menu to inspect startup, media, wallpaper, and input errors.
-- Custom wallpaper properties are saved to `%LOCALAPPDATA%\DeskScape\state.json`; the Lively source files are not changed.
-
-## Supported wallpaper properties
-
-The settings panel reads `LivelyProperties.json` controls of type `label`, `slider`, `checkbox`, `dropdown`, `folderDropdown`, `textbox`, `color`, and `button`. Changed values are sent to HTML wallpapers through `window.livelyPropertyListener`. Wallpapers that declare `--system-information` in `LivelyInfo.json` receive CPU, GPU, and RAM data through `window.livelySystemInformation`.
-
-HTML and WebM playback require the WebView2 Runtime. Still images use WPF, GIF and HTML use WebView2, and other video formats use WPF MediaElement.
+Unzip and launch `DeskScape.exe`. DeskScape loads the Lively library from its default Windows location. Close the window to keep wallpapers running from the system tray.
 
 ## Build
 
-Requires the WebView2 Runtime. Publish the self-contained Windows build with:
+Requires the .NET 9 SDK:
 
 ```powershell
 dotnet publish DeskScape.csproj -c Release -r win-x64 --self-contained true -o bin/Release/net9.0-windows/win-x64/publish
