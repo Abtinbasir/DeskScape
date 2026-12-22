@@ -1,81 +1,178 @@
 <Window x:Class="DeskScape.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DeskScape" Height="790" Width="1220" MinHeight="620" MinWidth="980"
-        WindowStartupLocation="CenterScreen" Background="#10141B" Foreground="#EEF2F8"
-        FlowDirection="LeftToRight" Language="en-US">
+        Title="DeskScape" Height="820" Width="1320" MinHeight="680" MinWidth="1040"
+        WindowStartupLocation="CenterScreen" Background="#F3F5F8" Foreground="#1B2430"
+        FlowDirection="LeftToRight" Language="en-US" FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="TextBrush" Color="#1B2430"/>
+        <SolidColorBrush x:Key="MutedBrush" Color="#6D7888"/>
+        <SolidColorBrush x:Key="LineBrush" Color="#E2E7EE"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#2563EB"/>
+
         <Style TargetType="Button">
-            <Setter Property="Padding" Value="14,8"/><Setter Property="Margin" Value="4"/>
-            <Setter Property="Foreground" Value="#F5F7FA"/><Setter Property="Background" Value="#2D6CDF"/>
-            <Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="14,9"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Foreground" Value="#344054"/>
+            <Setter Property="Background" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#D8DEE8"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#F5F8FC"/><Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#BFCADB"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="ButtonBorder" Property="Background" Value="#E9EEF6"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Foreground" Value="#FFFFFF"/><Setter Property="Background" Value="#2563EB"/><Setter Property="BorderBrush" Value="#2563EB"/>
+            <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1D4ED8"/><Setter Property="BorderBrush" Value="#1D4ED8"/></Trigger></Style.Triggers>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="10,8"/><Setter Property="Background" Value="#FFFFFF"/><Setter Property="Foreground" Value="#1B2430"/>
+            <Setter Property="BorderBrush" Value="#D8DEE8"/><Setter Property="BorderThickness" Value="1"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Padding" Value="9,6"/><Setter Property="Background" Value="#FFFFFF"/><Setter Property="Foreground" Value="#1B2430"/>
+            <Setter Property="BorderBrush" Value="#D8DEE8"/><Setter Property="BorderThickness" Value="1"/><Setter Property="MinHeight" Value="36"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#344054"/><Setter Property="Margin" Value="3,7"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#344054"/><Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
         <Style TargetType="ListBoxItem">
-            <Setter Property="Width" Value="176"/><Setter Property="Height" Value="154"/>
-            <Setter Property="Margin" Value="5"/><Setter Property="Padding" Value="0"/>
-            <Setter Property="Foreground" Value="#DDE4EE"/>
+            <Setter Property="Width" Value="220"/><Setter Property="Height" Value="188"/><Setter Property="Margin" Value="6"/><Setter Property="Padding" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="CardBorder" Background="#FFFFFF" BorderBrush="#E2E7EE" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="CardBorder" Property="BorderBrush" Value="#AFC3E8"/><Setter TargetName="CardBorder" Property="Background" Value="#F8FAFD"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="CardBorder" Property="BorderBrush" Value="#2563EB"/><Setter TargetName="CardBorder" Property="BorderThickness" Value="2"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="Slider">
+            <Setter Property="Foreground" Value="#2563EB"/><Setter Property="Margin" Value="2,2,2,0"/><Setter Property="MinHeight" Value="24"/>
         </Style>
     </Window.Resources>
-    <Grid Margin="20">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <DockPanel Grid.Row="0" Margin="0,0,0,16">
-            <StackPanel DockPanel.Dock="Right">
-                <TextBlock Text="DeskScape" FontSize="25" FontWeight="SemiBold"/>
-                <TextBlock Text="Wallpaper library and display layout" Foreground="#9AA6B8" Margin="0,4,0,0"/>
+
+    <Grid Margin="24,18,24,14">
+        <Grid.RowDefinitions><RowDefinition Height="74"/><RowDefinition Height="*"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="2,0,2,14">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="42" Height="42" CornerRadius="11" Background="#2563EB" VerticalAlignment="Center">
+                    <TextBlock Text="D" Foreground="White" FontSize="22" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="DeskScape" FontSize="22" FontWeight="SemiBold" Foreground="#17212E"/>
+                    <TextBlock Text="Choose and configure your desktop wallpaper" FontSize="12" Foreground="#6D7888" Margin="0,2,0,0"/>
+                </StackPanel>
             </StackPanel>
-            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="Add image or video" Click="AddMedia_Click" Background="#303A4A"/>
-                <Button Content="Apply layout" Click="Apply_Click"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Add image or video" Click="AddMedia_Click" Margin="0,0,9,0"/>
+                <Button Content="Apply wallpaper" Click="Apply_Click" Style="{StaticResource PrimaryButton}"/>
             </StackPanel>
-        </DockPanel>
+        </Grid>
+
         <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="370"/></Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Background="#191F29" CornerRadius="12" Padding="12">
-                <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="4,2,4,12">
-                        <TextBlock Text="Library" FontSize="17" FontWeight="SemiBold" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="LibraryCount" Foreground="#93A0B1" DockPanel.Dock="Left" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <ListBox x:Name="WallpapersList" Background="Transparent" BorderThickness="0" SelectionChanged="WallpapersList_SelectionChanged">
-                        <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
-                        <ListBox.ItemTemplate><DataTemplate>
-                            <Border Background="#232B37" CornerRadius="9" ClipToBounds="True">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="{StaticResource SurfaceBrush}" BorderBrush="#E5E9F0" BorderThickness="1" CornerRadius="13" Padding="18">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="270"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Wallpaper library" FontSize="17" FontWeight="SemiBold" Foreground="#17212E"/>
+                            <TextBlock x:Name="LibraryCount" Text="Your wallpapers" Foreground="#778294" FontSize="11" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Grid Grid.Column="1">
+                            <TextBox x:Name="SearchBox" Height="38" Padding="30,8,10,8" TextChanged="SearchBox_TextChanged"/>
+                            <TextBlock Text="⌕" FontFamily="Segoe UI Symbol" FontSize="19" Foreground="#8792A2" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            <TextBlock x:Name="SearchHint" Text="Search wallpapers" FontSize="12" Foreground="#8792A2" Margin="34,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        </Grid>
+                    </Grid>
+                    <ListBox x:Name="WallpapersList" Grid.Row="2" Background="Transparent" BorderThickness="0" Padding="0"
+                             SelectionChanged="WallpapersList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
                                 <Grid>
-                                    <Grid.RowDefinitions><RowDefinition Height="108"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                    <Border Grid.Row="0" Background="#11151C">
-                                        <Image Source="{Binding ThumbnailPath}" Stretch="UniformToFill"/>
+                                    <Grid.RowDefinitions><RowDefinition Height="132"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                    <Border Grid.Row="0" Background="#E9EDF3">
+                                        <Grid>
+                                            <Image Source="{Binding ThumbnailPath}" Stretch="UniformToFill"/>
+                                            <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,8,8" Background="#EFFFFFFF" CornerRadius="5" Padding="7,3">
+                                                <TextBlock Text="{Binding Kind}" FontSize="10" Foreground="#475467"/>
+                                            </Border>
+                                        </Grid>
                                     </Border>
-                                    <StackPanel Grid.Row="1" Margin="9,7">
-                                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Kind}" FontSize="10" Foreground="#93A0B1" Margin="0,2,0,0"/>
+                                    <StackPanel Grid.Row="1" Margin="11,8,10,8" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="#1D2939" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
                                 </Grid>
-                            </Border>
-                        </DataTemplate></ListBox.ItemTemplate>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
                     </ListBox>
-                </DockPanel>
+                </Grid>
             </Border>
-            <Border Grid.Column="2" Background="#191F29" CornerRadius="12" Padding="16">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="Display layout" FontSize="17" FontWeight="SemiBold" Margin="1,0,0,10"/>
-                        <ComboBox x:Name="LayoutCombo" SelectionChanged="LayoutCombo_SelectionChanged" Margin="0,0,0,8" Padding="8">
-                            <ComboBoxItem Content="Duplicate one wallpaper on every display" Tag="duplicate"/>
-                            <ComboBoxItem Content="Span one wallpaper across displays" Tag="span"/>
-                            <ComboBoxItem Content="Different wallpaper on each display" Tag="per"/>
+
+            <Border Grid.Column="2" Background="{StaticResource SurfaceBrush}" BorderBrush="#E5E9F0" BorderThickness="1" CornerRadius="13">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="18">
+                        <Border Height="150" CornerRadius="9" Background="#E9EDF3" ClipToBounds="True">
+                            <Image x:Name="SelectedPreviewImage" Stretch="UniformToFill"/>
+                        </Border>
+                        <TextBlock x:Name="SelectedTitle" Text="Select a wallpaper" FontSize="18" FontWeight="SemiBold" Foreground="#17212E" Margin="0,13,0,3" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SelectedPath" Foreground="#7A8595" FontSize="10" TextWrapping="Wrap" MaxHeight="46"/>
+
+                        <Border Height="1" Background="#E7EBF1" Margin="0,16,0,14"/>
+                        <TextBlock Text="Display layout" FontSize="14" FontWeight="SemiBold" Foreground="#263244" Margin="0,0,0,8"/>
+                        <ComboBox x:Name="LayoutCombo" SelectionChanged="LayoutCombo_SelectionChanged" Margin="0,0,0,4">
+                            <ComboBoxItem Content="Duplicate on every display" Tag="duplicate"/>
+                            <ComboBoxItem Content="Span across displays" Tag="span"/>
+                            <ComboBoxItem Content="Choose per display" Tag="per"/>
                         </ComboBox>
-                        <TextBlock x:Name="SelectedTitle" Text="Select a wallpaper" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="2,8,2,3"/>
-                        <TextBlock x:Name="SelectedPath" Foreground="#91A0B3" FontSize="10" TextWrapping="Wrap" Margin="2,0,2,8"/>
-                        <Button x:Name="ApplyToDisplayButton" Content="Set on selected display" Click="ApplyToDisplay_Click" Background="#3A4657" Visibility="Collapsed"/>
-                        <TextBlock Text="Displays" FontSize="14" FontWeight="SemiBold" Margin="2,16,2,5"/>
+                        <Button x:Name="ApplyToDisplayButton" Content="Use on selected display" Click="ApplyToDisplay_Click" Margin="0,6,0,2" Visibility="Collapsed"/>
+                        <TextBlock Text="Displays" FontSize="12" FontWeight="SemiBold" Foreground="#596579" Margin="0,12,0,5"/>
                         <StackPanel x:Name="DisplayPanel"/>
-                        <Separator Margin="0,12,0,8" Background="#354050"/>
-                        <TextBlock Text="Wallpaper settings" FontSize="14" FontWeight="SemiBold" Margin="2,0,2,5"/>
+
+                        <Border Height="1" Background="#E7EBF1" Margin="0,13,0,13"/>
+                        <TextBlock Text="Wallpaper settings" FontSize="14" FontWeight="SemiBold" Foreground="#263244" Margin="0,0,0,5"/>
                         <StackPanel x:Name="SettingsPanel"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
         </Grid>
-        <TextBlock Grid.Row="2" Text="Closing this window keeps DeskScape running in the system tray. Use the tray icon to reopen settings or exit." Foreground="#91A0B3" Margin="4,12,4,0"/>
+
+        <DockPanel Grid.Row="2" Margin="3,8,3,0">
+            <TextBlock Text="DeskScape" FontSize="11" FontWeight="SemiBold" Foreground="#526071" DockPanel.Dock="Left"/>
+            <TextBlock Text="Close this window to keep wallpapers running in the system tray" FontSize="11" Foreground="#7C8796" HorizontalAlignment="Right"/>
+        </DockPanel>
     </Grid>
 </Window>

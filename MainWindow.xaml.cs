@@ -1,10 +1,12 @@
 using Microsoft.Win32;
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Data;
 using System.IO;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
 using WpfComboBox = System.Windows.Controls.ComboBox;
@@ -23,6 +25,7 @@ public partial class MainWindow : Window
     private readonly SavedState _state;
     private readonly List<WallpaperItem> _items;
     private readonly List<DisplayAssignment> _displays;
+    private ICollectionView _libraryView = null!;
     private WallpaperItem? _selected;
     private DisplayAssignment? _selectedDisplay;
     private string _appliedLayoutMode;
@@ -39,8 +42,10 @@ public partial class MainWindow : Window
         _displays = [];
         RefreshDisplays();
         _selectedDisplay = _displays.FirstOrDefault(x => x.IsPrimary) ?? _displays.FirstOrDefault();
-        WallpapersList.ItemsSource = _items;
-        LibraryCount.Text = $"{_items.Count} items";
+        _libraryView = CollectionViewSource.GetDefaultView(_items);
+        _libraryView.Filter = FilterWallpaper;
+        WallpapersList.ItemsSource = _libraryView;
+        UpdateLibraryCount();
         _loading = true;
         LayoutCombo.SelectedIndex = _state.LayoutMode.ToLowerInvariant() switch { "span" => 1, "per" => 2, _ => 0 };
         _loading = false;
@@ -114,7 +119,8 @@ public partial class MainWindow : Window
             ?? WallpaperCatalog.FromFile(_state.ActivePath);
         if (item is null) return;
         if (!_items.Any(x => string.Equals(x.Path, item.Path, StringComparison.OrdinalIgnoreCase))) _items.Add(item);
-        WallpapersList.Items.Refresh();
+        _libraryView.Refresh();
+        UpdateLibraryCount();
         WallpapersList.SelectedItem = item;
         foreach (var display in _displays)
             display.WallpaperPath = _state.MonitorWallpapers.GetValueOrDefault(display.Id) ?? _state.ActivePath;
@@ -126,9 +132,40 @@ public partial class MainWindow : Window
     {
         _selected = WallpapersList.SelectedItem as WallpaperItem;
         SettingsPanel.Children.Clear();
-        if (_selected is null) return;
+        if (_selected is null)
+        {
+            SelectedTitle.Text = "Select a wallpaper";
+            SelectedPath.Text = "Choose an item from your library to see its options.";
+            SelectedPreviewImage.Source = null;
+            return;
+        }
         SelectedTitle.Text = _selected.Title;
-        SelectedPath.Text = _selected.Kind == WallpaperKind.Html ? "Web wallpaper · " + _selected.Path : _selected.Path;
+        SelectedPath.Text = _selected.Kind switch
+        {
+            WallpaperKind.Html => "Interactive web wallpaper",
+            WallpaperKind.Image => "Image wallpaper",
+            WallpaperKind.Video => "Video wallpaper",
+            _ => "Wallpaper"
+        };
+        SelectedPath.ToolTip = _selected.Path;
+        try
+        {
+            if (_selected.ThumbnailPath is not null && File.Exists(_selected.ThumbnailPath))
+            {
+                var preview = new System.Windows.Media.Imaging.BitmapImage();
+                preview.BeginInit();
+                preview.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                preview.UriSource = new Uri(_selected.ThumbnailPath);
+                preview.EndInit();
+                SelectedPreviewImage.Source = preview;
+            }
+            else SelectedPreviewImage.Source = null;
+        }
+        catch (Exception ex)
+        {
+            SelectedPreviewImage.Source = null;
+            DiagnosticLog.Error($"Could not load preview for '{_selected.Title}'.", ex);
+        }
         var values = GetValues(_selected);
         foreach (var pair in _selected.Properties)
         {
@@ -184,7 +221,7 @@ public partial class MainWindow : Window
                     var colorRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(2, 1, 2, 6) };
                     var colorText = new WpfTextBox { Text = value?.ToString() ?? "#FFFFFF", Padding = new Thickness(7), MinWidth = 135 };
                     colorText.TextChanged += (_, _) => Commit(pair.Key, JsonValue.Create(colorText.Text));
-                    var colorButton = new WpfButton { Content = "Color", Padding = new Thickness(10, 6, 10, 6), Background = Brush("#465368") };
+                    var colorButton = new WpfButton { Content = "Choose color", Padding = new Thickness(10, 6, 10, 6), Background = Brush("#F1F5F9"), Foreground = Brush("#344054") };
                     colorButton.Click += (_, _) =>
                     {
                         using var picker = new System.Windows.Forms.ColorDialog();
@@ -194,13 +231,37 @@ public partial class MainWindow : Window
                     colorRow.Children.Add(colorText); colorRow.Children.Add(colorButton); SettingsPanel.Children.Add(colorRow);
                     break;
                 case "button":
-                    var button = new WpfButton { Content = title, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Background = Brush("#465368") };
+                    var button = new WpfButton { Content = title, HorizontalAlignment = System.Windows.HorizontalAlignment.Left, Background = Brush("#F1F5F9"), Foreground = Brush("#344054") };
                     button.Click += (_, _) => Commit(pair.Key, JsonValue.Create(true));
                     SettingsPanel.Children.Add(button);
                     if (prop["help"] is JsonValue help) SettingsPanel.Children.Add(new TextBlock { Text = help.ToString(), Foreground = Brush("#9AA6B8"), TextWrapping = TextWrapping.Wrap, FontSize = 11 });
                     break;
             }
         }
+    }
+
+    private bool FilterWallpaper(object value)
+    {
+        if (value is not WallpaperItem item) return false;
+        var query = SearchBox?.Text?.Trim();
+        return string.IsNullOrEmpty(query)
+            || item.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+            || item.Kind.ToString().Contains(query, StringComparison.CurrentCultureIgnoreCase)
+            || item.Path.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (SearchHint is not null) SearchHint.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        _libraryView?.Refresh();
+        UpdateLibraryCount();
+    }
+
+    private void UpdateLibraryCount()
+    {
+        if (LibraryCount is null || _libraryView is null) return;
+        var visible = _libraryView.Cast<object>().Count();
+        LibraryCount.Text = visible == _items.Count ? $"{_items.Count} wallpapers" : $"{visible} of {_items.Count} wallpapers";
     }
 
     private void BuildDisplayCards()
@@ -210,16 +271,16 @@ public partial class MainWindow : Window
         ApplyToDisplayButton.Visibility = isPer ? Visibility.Visible : Visibility.Collapsed;
         foreach (var display in _displays)
         {
-            var card = new Border { Background = Brush("#222A35"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10), Margin = new Thickness(0, 3, 0, 5) };
+            var card = new Border { Background = Brush("#F7F9FC"), BorderBrush = Brush("#E4E9F0"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(11), Margin = new Thickness(0, 3, 0, 5) };
             var stack = new StackPanel();
             var head = new DockPanel();
-            var primary = new TextBlock { Text = display.IsPrimary ? "Primary" : "", Foreground = Brush("#79A9FF"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+            var primary = new TextBlock { Text = display.IsPrimary ? "PRIMARY" : "", Foreground = Brush("#2563EB"), FontSize = 9, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(primary, Dock.Right); head.Children.Add(primary);
             var choose = new WpfRadioButton { Content = display.Name, GroupName = "TargetDisplay", IsChecked = ReferenceEquals(display, _selectedDisplay), FontWeight = FontWeights.SemiBold, Foreground = Foreground, Tag = display };
             choose.Checked += (_, _) => _selectedDisplay = display;
             head.Children.Add(choose);
             stack.Children.Add(head);
-            stack.Children.Add(new TextBlock { Text = display.BoundsText, Foreground = Brush("#97A3B4"), FontSize = 10, Margin = new Thickness(23, 2, 0, 0) });
+            stack.Children.Add(new TextBlock { Text = display.BoundsText, Foreground = Brush("#778294"), FontSize = 10, Margin = new Thickness(23, 2, 0, 0) });
             if (isPer)
             {
                 var assignment = new WpfComboBox { Margin = new Thickness(20, 7, 0, 0), Padding = new Thickness(5), ItemsSource = _items, DisplayMemberPath = nameof(WallpaperItem.Title), Tag = display };
@@ -238,14 +299,14 @@ public partial class MainWindow : Window
             else
             {
                 var caption = _state.LayoutMode.Equals("span", StringComparison.OrdinalIgnoreCase) ? "Part of spanning wallpaper" : "Duplicate wallpaper";
-                stack.Children.Add(new TextBlock { Text = caption, Foreground = Brush("#97A3B4"), FontSize = 10, Margin = new Thickness(23, 5, 0, 0) });
+                stack.Children.Add(new TextBlock { Text = caption, Foreground = Brush("#778294"), FontSize = 10, Margin = new Thickness(23, 5, 0, 0) });
             }
             card.Child = stack;
             DisplayPanel.Children.Add(card);
         }
     }
 
-    private void AddSettingLabel(string text) => SettingsPanel.Children.Add(new TextBlock { Text = text, Margin = new Thickness(2, 8, 2, 2), Foreground = Brush("#D9E0EB"), FontSize = 12 });
+    private void AddSettingLabel(string text) => SettingsPanel.Children.Add(new TextBlock { Text = text, Margin = new Thickness(2, 9, 2, 3), Foreground = Brush("#526071"), FontSize = 12 });
     private static System.Windows.Media.Brush Brush(string color) => (System.Windows.Media.Brush)new BrushConverter().ConvertFromString(color)!;
     private static double ReadDouble(JsonNode? value, double fallback) => double.TryParse(value?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var n) ? n : fallback;
     private static bool ReadBool(JsonNode? value) => bool.TryParse(value?.ToString(), out var b) && b;
@@ -369,7 +430,9 @@ public partial class MainWindow : Window
         var previousMonitorPath = targetDisplay is null ? null : _state.MonitorWallpapers.GetValueOrDefault(targetDisplay.Id);
         var hadPreviousMonitorPath = targetDisplay is not null && _state.MonitorWallpapers.ContainsKey(targetDisplay.Id);
         _items.Add(item);
-        WallpapersList.Items.Refresh();
+        SearchBox.Clear();
+        _libraryView.Refresh();
+        UpdateLibraryCount();
         WallpapersList.SelectedItem = item;
         if (_state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase) && targetDisplay is not null)
         {
