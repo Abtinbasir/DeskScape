@@ -1,22 +1,27 @@
 # DeskScape
 
-اپ سبک ویندوز برای نمایش والپیپرهای HTML کتابخانهٔ Lively و فایل‌های عکس و ویدیو.
+A lightweight Windows app for Lively HTML wallpapers, images, and videos.
 
-## اجرا
+## Run
 
-فایل `bin/Release/net9.0-windows/win-x64/publish-fixed/DeskScape.exe` را اجرا کن. کتابخانهٔ Lively به‌طور خودکار از مسیر پیش‌فرض کاربر خوانده می‌شود. این خروجی به .NET 9 Desktop Runtime و WebView2 Runtime نیاز دارد؛ هر دو روی این سیستم نصب هستند.
+Launch `bin/Release/net9.0-windows/win-x64/publish-interactive/DeskScape.exe`. DeskScape reads the Lively wallpaper library from its default location.
 
-- یک مورد را از فهرست انتخاب کن و «اعمال روی نمایشگرها» را بزن تا روی دسکتاپ مجازی، شامل همهٔ نمایشگرها، نمایش داده شود.
-- گزینهٔ بستن پنجره، برنامه را در tray نگه می‌دارد. برای باز کردن تنظیمات، روی آیکن tray دوبار کلیک کن. برای توقف والپیپر، از منوی tray گزینهٔ خروج را بزن.
-- برای عکس یا ویدیو از «افزودن عکس یا ویدیو» استفاده کن.
-- تنظیمات Lively در `%LOCALAPPDATA%\DeskScape\state.json` نگهداری می‌شوند و فایل‌های اصلی Library تغییر نمی‌کنند.
+- Choose a wallpaper from the library and select **Apply layout**.
+- Choose to duplicate one wallpaper on every display, span it across displays, or assign a different wallpaper to each display.
+- Use **Add image or video** to add local media.
+- Closing the window keeps DeskScape in the system tray. Open settings again from the tray icon; choose **Exit** to stop playback.
+- Custom wallpaper properties are saved to `%LOCALAPPDATA%\DeskScape\state.json`; the Lively source files are not changed.
 
-## پشتیبانی تنظیمات
+## Supported wallpaper properties
 
-رابط از نوع‌های `label`, `slider`, `checkbox`, `dropdown`, `folderDropdown`, `textbox`, `color` و `button` در `LivelyProperties.json` می‌سازد. گزینه‌های تغییرکرده را از `window.livelyPropertyListener` به والپیپر HTML می‌فرستد.
+The settings panel reads `LivelyProperties.json` controls of type `label`, `slider`, `checkbox`, `dropdown`, `folderDropdown`, `textbox`, `color`, and `button`. Changed values are sent to HTML wallpapers through `window.livelyPropertyListener`.
 
-برای نمایش HTML و WebM به WebView2 Runtime نیاز است. تصویرهای معمولی با WPF نمایش داده می‌شوند، GIF و HTML با WebView2، و ویدیوهای غیر WebM با WPF MediaElement پخش می‌شوند.
+HTML and WebM playback require the WebView2 Runtime. Still images use WPF, GIF and HTML use WebView2, and other video formats use WPF MediaElement.
 
-## وضعیت فعلی
+## Build
 
-نسخهٔ اصلاح‌شده برای دسکتاپ مجازی و دریافت ورودی موس ساخته شده است. اجرای زندهٔ همین نسخه روی چیدمان دو نمایشگر هنوز لازم است تا هم‌ترازی و تعامل `Field Tracker` تأیید شوند.
+Requires the .NET 9 Desktop Runtime and WebView2 Runtime. Publish a compact Windows executable with:
+
+```powershell
+dotnet publish DeskScape.csproj -c Release -r win-x64 --self-contained false /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o bin/Release/net9.0-windows/win-x64/publish-interactive
+```

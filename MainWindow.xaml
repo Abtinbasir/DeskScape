@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="DeskScape" Height="790" Width="1220" MinHeight="620" MinWidth="980"
         WindowStartupLocation="CenterScreen" Background="#10141B" Foreground="#EEF2F8"
-        FlowDirection="RightToLeft">
+        FlowDirection="LeftToRight" Language="en-US">
     <Window.Resources>
         <Style TargetType="Button">
             <Setter Property="Padding" Value="14,8"/><Setter Property="Margin" Value="4"/>
@@ -21,11 +21,11 @@
         <DockPanel Grid.Row="0" Margin="0,0,0,16">
             <StackPanel DockPanel.Dock="Right">
                 <TextBlock Text="DeskScape" FontSize="25" FontWeight="SemiBold"/>
-                <TextBlock Text="کتابخانه و چیدمان والپیپرها" Foreground="#9AA6B8" Margin="0,4,0,0"/>
+                <TextBlock Text="Wallpaper library and display layout" Foreground="#9AA6B8" Margin="0,4,0,0"/>
             </StackPanel>
             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="افزودن عکس یا ویدیو" Click="AddMedia_Click" Background="#303A4A"/>
-                <Button Content="اعمال چیدمان" Click="Apply_Click"/>
+                <Button Content="Add image or video" Click="AddMedia_Click" Background="#303A4A"/>
+                <Button Content="Apply layout" Click="Apply_Click"/>
             </StackPanel>
         </DockPanel>
         <Grid Grid.Row="1">
@@ -33,7 +33,7 @@
             <Border Grid.Column="0" Background="#191F29" CornerRadius="12" Padding="12">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="4,2,4,12">
-                        <TextBlock Text="کتابخانه" FontSize="17" FontWeight="SemiBold" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                        <TextBlock Text="Library" FontSize="17" FontWeight="SemiBold" DockPanel.Dock="Right" VerticalAlignment="Center"/>
                         <TextBlock x:Name="LibraryCount" Foreground="#93A0B1" DockPanel.Dock="Left" VerticalAlignment="Center"/>
                     </DockPanel>
                     <ListBox x:Name="WallpapersList" Background="Transparent" BorderThickness="0" SelectionChanged="WallpapersList_SelectionChanged">
@@ -58,24 +58,24 @@
             <Border Grid.Column="2" Background="#191F29" CornerRadius="12" Padding="16">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="چیدمان نمایشگرها" FontSize="17" FontWeight="SemiBold" Margin="1,0,0,10"/>
+                        <TextBlock Text="Display layout" FontSize="17" FontWeight="SemiBold" Margin="1,0,0,10"/>
                         <ComboBox x:Name="LayoutCombo" SelectionChanged="LayoutCombo_SelectionChanged" Margin="0,0,0,8" Padding="8">
-                            <ComboBoxItem Content="تکرار یک والپیپر روی همه" Tag="duplicate"/>
-                            <ComboBoxItem Content="امتداد یک والپیپر بین نمایشگرها" Tag="span"/>
-                            <ComboBoxItem Content="والپیپر جدا برای هر نمایشگر" Tag="per"/>
+                            <ComboBoxItem Content="Duplicate one wallpaper on every display" Tag="duplicate"/>
+                            <ComboBoxItem Content="Span one wallpaper across displays" Tag="span"/>
+                            <ComboBoxItem Content="Different wallpaper on each display" Tag="per"/>
                         </ComboBox>
-                        <TextBlock x:Name="SelectedTitle" Text="یک والپیپر انتخاب کن" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="2,8,2,3"/>
+                        <TextBlock x:Name="SelectedTitle" Text="Select a wallpaper" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Margin="2,8,2,3"/>
                         <TextBlock x:Name="SelectedPath" Foreground="#91A0B3" FontSize="10" TextWrapping="Wrap" Margin="2,0,2,8"/>
-                        <Button x:Name="ApplyToDisplayButton" Content="قرار دادن روی نمایشگر انتخاب‌شده" Click="ApplyToDisplay_Click" Background="#3A4657" Visibility="Collapsed"/>
-                        <TextBlock Text="نمایشگرها" FontSize="14" FontWeight="SemiBold" Margin="2,16,2,5"/>
+                        <Button x:Name="ApplyToDisplayButton" Content="Set on selected display" Click="ApplyToDisplay_Click" Background="#3A4657" Visibility="Collapsed"/>
+                        <TextBlock Text="Displays" FontSize="14" FontWeight="SemiBold" Margin="2,16,2,5"/>
                         <StackPanel x:Name="DisplayPanel"/>
                         <Separator Margin="0,12,0,8" Background="#354050"/>
-                        <TextBlock Text="تنظیمات والپیپر" FontSize="14" FontWeight="SemiBold" Margin="2,0,2,5"/>
+                        <TextBlock Text="Wallpaper settings" FontSize="14" FontWeight="SemiBold" Margin="2,0,2,5"/>
                         <StackPanel x:Name="SettingsPanel"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
         </Grid>
-        <TextBlock Grid.Row="2" Text="بستن پنجره، برنامه را در tray نگه می‌دارد. از آیکن کنار ساعت برای باز کردن تنظیمات یا خروج استفاده کن." Foreground="#91A0B3" Margin="4,12,4,0"/>
+        <TextBlock Grid.Row="2" Text="Closing this window keeps DeskScape running in the system tray. Use the tray icon to reopen settings or exit." Foreground="#91A0B3" Margin="4,12,4,0"/>
     </Grid>
 </Window>

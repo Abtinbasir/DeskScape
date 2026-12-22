@@ -124,8 +124,8 @@ public partial class App : System.Windows.Application
     private void CreateTray()
     {
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("تنظیمات", null, (_, _) => ShowSettings());
-        menu.Items.Add("خروج", null, (_, _) => ExitApplication());
+        menu.Items.Add("Settings", null, (_, _) => ShowSettings());
+        menu.Items.Add("Exit", null, (_, _) => ExitApplication());
         _tray = new Forms.NotifyIcon
         {
             Icon = SystemIcons.Application,

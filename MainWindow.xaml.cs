@@ -47,7 +47,7 @@ public partial class MainWindow : Window
             }).ToList();
         _selectedDisplay = _displays.FirstOrDefault(x => x.IsPrimary) ?? _displays.FirstOrDefault();
         WallpapersList.ItemsSource = _items;
-        LibraryCount.Text = $"{_items.Count} مورد";
+        LibraryCount.Text = $"{_items.Count} items";
         _loading = true;
         LayoutCombo.SelectedIndex = _state.LayoutMode.ToLowerInvariant() switch { "span" => 1, "per" => 2, _ => 0 };
         _loading = false;
@@ -96,7 +96,7 @@ public partial class MainWindow : Window
         SettingsPanel.Children.Clear();
         if (_selected is null) return;
         SelectedTitle.Text = _selected.Title;
-        SelectedPath.Text = _selected.Kind == WallpaperKind.Html ? "والپیپر وب · " + _selected.Path : _selected.Path;
+        SelectedPath.Text = _selected.Kind == WallpaperKind.Html ? "Web wallpaper · " + _selected.Path : _selected.Path;
         var values = GetValues(_selected);
         foreach (var pair in _selected.Properties)
         {
@@ -152,7 +152,7 @@ public partial class MainWindow : Window
                     var colorRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(2, 1, 2, 6) };
                     var colorText = new WpfTextBox { Text = value?.ToString() ?? "#FFFFFF", Padding = new Thickness(7), MinWidth = 135 };
                     colorText.TextChanged += (_, _) => Commit(pair.Key, JsonValue.Create(colorText.Text));
-                    var colorButton = new WpfButton { Content = "رنگ", Padding = new Thickness(10, 6, 10, 6), Background = Brush("#465368") };
+                    var colorButton = new WpfButton { Content = "Color", Padding = new Thickness(10, 6, 10, 6), Background = Brush("#465368") };
                     colorButton.Click += (_, _) =>
                     {
                         using var picker = new System.Windows.Forms.ColorDialog();
@@ -181,7 +181,7 @@ public partial class MainWindow : Window
             var card = new Border { Background = Brush("#222A35"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10), Margin = new Thickness(0, 3, 0, 5) };
             var stack = new StackPanel();
             var head = new DockPanel();
-            var primary = new TextBlock { Text = display.IsPrimary ? "اصلی" : "", Foreground = Brush("#79A9FF"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
+            var primary = new TextBlock { Text = display.IsPrimary ? "Primary" : "", Foreground = Brush("#79A9FF"), FontSize = 10, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(primary, Dock.Right); head.Children.Add(primary);
             var choose = new WpfRadioButton { Content = display.Name, GroupName = "TargetDisplay", IsChecked = ReferenceEquals(display, _selectedDisplay), FontWeight = FontWeights.SemiBold, Foreground = Foreground, Tag = display };
             choose.Checked += (_, _) => _selectedDisplay = display;
@@ -205,7 +205,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                var caption = _state.LayoutMode.Equals("span", StringComparison.OrdinalIgnoreCase) ? "بخشی از والپیپر امتدادی" : "نمونهٔ تکرارشونده";
+                var caption = _state.LayoutMode.Equals("span", StringComparison.OrdinalIgnoreCase) ? "Part of spanning wallpaper" : "Duplicate wallpaper";
                 stack.Children.Add(new TextBlock { Text = caption, Foreground = Brush("#97A3B4"), FontSize = 10, Margin = new Thickness(23, 5, 0, 0) });
             }
             card.Child = stack;
@@ -250,7 +250,7 @@ public partial class MainWindow : Window
         if (_selected is not null && !_state.LayoutMode.Equals("per", StringComparison.OrdinalIgnoreCase)) _state.ActivePath = _selected.Path;
         StateStore.Save(_state);
         try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
-        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "خطا در اجرای چیدمان", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private async void ApplyToDisplay_Click(object sender, RoutedEventArgs e)
@@ -261,12 +261,12 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(_state.ActivePath)) _state.ActivePath = _selected.Path;
         StateStore.Save(_state);
         try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
-        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "خطا در اجرای چیدمان", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private async void AddMedia_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new FilePicker { Title = "انتخاب عکس یا ویدیو", Filter = "عکس و ویدیو|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.mp4;*.webm;*.wmv;*.avi;*.mov;*.m4v|همهٔ فایل‌ها|*.*" };
+        var dialog = new FilePicker { Title = "Select an image or video", Filter = "Images and videos|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.mp4;*.webm;*.wmv;*.avi;*.mov;*.m4v|All files|*.*" };
         if (dialog.ShowDialog(this) != true) return;
         var item = WallpaperCatalog.FromFile(dialog.FileName);
         if (item is null) return;
@@ -281,7 +281,7 @@ public partial class MainWindow : Window
         else _state.ActivePath = item.Path;
         StateStore.Save(_state);
         try { await _app.ApplyLayoutAsync(_state, _displays); BuildDisplayCards(); }
-        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "خطا در اجرای چیدمان", MessageBoxButton.OK, MessageBoxImage.Error); }
+        catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "Failed to apply layout", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
