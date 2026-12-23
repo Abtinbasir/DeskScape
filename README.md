@@ -10,7 +10,7 @@ Get the latest self-contained Windows build from [Releases](https://github.com/A
 
 ## Run
 
-Unzip and launch `DeskScape.exe`. DeskScape loads the Lively library from its default Windows location. Close the window to keep wallpapers running from the system tray.
+Unzip and launch `DeskScape.exe`. DeskScape loads the Lively library from its default Windows location. Close the window to keep wallpapers running from the system tray. Choose **Start with Windows** in the tray menu to launch DeskScape when you sign in.
 
 ## Build
 

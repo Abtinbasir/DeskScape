@@ -13,6 +13,9 @@ namespace DeskScape;
 
 public partial class App : System.Windows.Application
 {
+    private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupValueName = "DeskScape";
+    private const string StartupArgument = "--startup";
     private Forms.NotifyIcon? _tray;
     private MainWindow? _window;
     private RawInputSinkWindow? _inputSink;
@@ -31,6 +34,7 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var startInTray = e.Args.Contains(StartupArgument, StringComparer.OrdinalIgnoreCase);
         DiagnosticLog.Info("DeskScape is starting.");
         _inputSink = new RawInputSinkWindow();
         _inputSink.MouseInput += InputSink_MouseInput;
@@ -54,6 +58,7 @@ public partial class App : System.Windows.Application
             Forms.MessageBox.Show($"DeskScape could not restore the saved wallpaper.\n\n{ex.Message}\n\nLog: {DiagnosticLog.PathOnDisk}",
                 "Wallpaper restore failed", Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Error);
         }
+        if (startInTray) _window.Hide();
     }
 
     public void ShowSettings()
@@ -268,6 +273,28 @@ public partial class App : System.Windows.Application
     {
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Settings", null, (_, _) => ShowSettings());
+        var startupItem = new Forms.ToolStripMenuItem("Start with Windows")
+        {
+            Checked = IsStartupEnabled(),
+            CheckOnClick = false
+        };
+        startupItem.Click += (_, _) =>
+        {
+            try
+            {
+                var enabled = !startupItem.Checked;
+                SetStartupEnabled(enabled);
+                startupItem.Checked = enabled;
+                DiagnosticLog.Info($"Start with Windows was {(enabled ? "enabled" : "disabled")}.");
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Error("Could not update the Start with Windows setting.", ex);
+                Forms.MessageBox.Show($"DeskScape could not update its startup setting.\n\n{ex.Message}",
+                    "Startup setting failed", Forms.MessageBoxButtons.OK, Forms.MessageBoxIcon.Error);
+            }
+        };
+        menu.Items.Add(startupItem);
         menu.Items.Add("Open log", null, (_, _) =>
         {
             try { Process.Start(new ProcessStartInfo(DiagnosticLog.PathOnDisk) { UseShellExecute = true }); }
@@ -282,6 +309,29 @@ public partial class App : System.Windows.Application
             Visible = true
         };
         _tray.DoubleClick += (_, _) => ShowSettings();
+    }
+
+    private static bool IsStartupEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: false);
+        var value = key?.GetValue(StartupValueName) as string;
+        return value?.EndsWith($" {StartupArgument}", StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    private static void SetStartupEnabled(bool enabled)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(StartupRunKey, writable: true)
+            ?? throw new InvalidOperationException("The Windows startup registry key could not be opened.");
+        if (!enabled)
+        {
+            key.DeleteValue(StartupValueName, throwOnMissingValue: false);
+            return;
+        }
+
+        var executablePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(executablePath))
+            throw new InvalidOperationException("Windows did not report the DeskScape executable path.");
+        key.SetValue(StartupValueName, $"\"{executablePath}\" {StartupArgument}", RegistryValueKind.String);
     }
 
     public async void ExitApplication()
