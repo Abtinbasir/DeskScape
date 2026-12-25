@@ -17,6 +17,7 @@ public partial class App : System.Windows.Application
     private const string StartupValueName = "DeskScape";
     private const string StartupArgument = "--startup";
     private Forms.NotifyIcon? _tray;
+    private Icon? _trayIcon;
     private MainWindow? _window;
     private RawInputSinkWindow? _inputSink;
     private readonly List<WallpaperHostWindow> _hosts = [];
@@ -301,9 +302,13 @@ public partial class App : System.Windows.Application
             catch (Exception ex) { DiagnosticLog.Error("Could not open the DeskScape log.", ex); }
         });
         menu.Items.Add("Exit", null, (_, _) => ExitApplication());
+        using var iconStream = GetResourceStream(new Uri("/assets/DeskScape.ico", UriKind.Relative))?.Stream
+            ?? throw new InvalidOperationException("The DeskScape icon resource was not found.");
+        using var resourceIcon = new Icon(iconStream, Forms.SystemInformation.SmallIconSize);
+        _trayIcon = (Icon)resourceIcon.Clone();
         _tray = new Forms.NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = _trayIcon,
             Text = "DeskScape",
             ContextMenuStrip = menu,
             Visible = true
@@ -363,6 +368,8 @@ public partial class App : System.Windows.Application
             _tray.Dispose();
             _tray = null;
         }
+        _trayIcon?.Dispose();
+        _trayIcon = null;
         if (_window is not null) _window.AllowClose = true;
         DiagnosticLog.Info("DeskScape exited cleanly.");
         Shutdown();

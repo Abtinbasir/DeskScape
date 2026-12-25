@@ -35,21 +35,40 @@ $graphics.DrawLine($horizon, 142, 398, 370, 398)
 $pngPath = Join-Path $assetDirectory 'DeskScape.png'
 $icoPath = Join-Path $assetDirectory 'DeskScape.ico'
 $bitmap.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
-$pngBytes = [System.IO.File]::ReadAllBytes($pngPath)
+$sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
+$frames = [System.Collections.Generic.List[byte[]]]::new()
+foreach ($size in $sizes) {
+    $frame = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $frameGraphics = [System.Drawing.Graphics]::FromImage($frame)
+    $frameGraphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $frameGraphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $frameGraphics.DrawImage($bitmap, [System.Drawing.Rectangle]::new(0, 0, $size, $size))
+    $frameStream = [System.IO.MemoryStream]::new()
+    $frame.Save($frameStream, [System.Drawing.Imaging.ImageFormat]::Png)
+    $frames.Add($frameStream.ToArray())
+    $frameStream.Dispose()
+    $frameGraphics.Dispose()
+    $frame.Dispose()
+}
 $icoStream = [System.IO.File]::Create($icoPath)
 $writer = [System.IO.BinaryWriter]::new($icoStream)
 $writer.Write([UInt16]0)
 $writer.Write([UInt16]1)
-$writer.Write([UInt16]1)
-$writer.Write([Byte]0)
-$writer.Write([Byte]0)
-$writer.Write([Byte]0)
-$writer.Write([Byte]0)
-$writer.Write([UInt16]1)
-$writer.Write([UInt16]32)
-$writer.Write([UInt32]$pngBytes.Length)
-$writer.Write([UInt32]22)
-$writer.Write($pngBytes)
+$writer.Write([UInt16]$frames.Count)
+$offset = 6 + 16 * $frames.Count
+for ($index = 0; $index -lt $frames.Count; $index++) {
+    $dimension = if ($sizes[$index] -eq 256) { 0 } else { $sizes[$index] }
+    $writer.Write([Byte]$dimension)
+    $writer.Write([Byte]$dimension)
+    $writer.Write([Byte]0)
+    $writer.Write([Byte]0)
+    $writer.Write([UInt16]1)
+    $writer.Write([UInt16]32)
+    $writer.Write([UInt32]$frames[$index].Length)
+    $writer.Write([UInt32]$offset)
+    $offset += $frames[$index].Length
+}
+foreach ($frameBytes in $frames) { $writer.Write($frameBytes) }
 $writer.Dispose()
 $icoStream.Dispose()
 
